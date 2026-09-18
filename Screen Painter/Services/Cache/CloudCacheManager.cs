@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 using Screen_Painter.Services.Imaging;
+using Screen_Painter.Services.Scheduling;
 using Screen_Painter.Services.Storage;
 
 namespace Screen_Painter.Services.Cache;
@@ -17,6 +18,7 @@ public class CloudCacheManager : ICacheManager
     private readonly IEnumerable<IStorageProvider> _storageProviders;
     private readonly ILogger<CloudCacheManager> _logger;
     private readonly IAutoFramingService? _autoFraming;
+    private readonly IRecentImageHistory _recentHistory;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refillsInProgress = new();
     private DateTime _lastCacheSizeCheck = DateTime.MinValue;
     private readonly object _cacheSizeCheckLock = new();
@@ -28,13 +30,25 @@ public class CloudCacheManager : ICacheManager
     /// </summary>
     private const long MinDetectableImageBytes = 4 * 1024;
 
+    /// <summary>
+    /// How many candidates are tried per rotation when looking for one that is not too recent.
+    /// Selection walks the cache oldest-first and downloads draw at random, so a handful of attempts
+    /// is enough to step past the last few rotations without scanning the whole folder.
+    /// </summary>
+    private const int MaxRemoteCandidateAttempts = 5;
+
+    /// <summary>How many cached files are examined per rotation before falling back to the oldest.</summary>
+    private const int MaxCandidateAttempts = 5;
+
     public CloudCacheManager(
         IEnumerable<IStorageProvider> storageProviders,
         ILogger<CloudCacheManager> logger,
+        IRecentImageHistory recentHistory,
         IAutoFramingService? autoFraming = null)
     {
         _storageProviders = storageProviders;
         _logger = logger;
+        _recentHistory = recentHistory;
         _autoFraming = autoFraming;
     }
 
@@ -76,6 +90,11 @@ public class CloudCacheManager : ICacheManager
     }
 
     public async Task<CachedImage?> PopNextCachedImageInfoAsync(WallpaperCollection collection)
+        => await PopNextCachedImageInfoAsync(collection, _ => true).ConfigureAwait(false);
+
+    public async Task<CachedImage?> PopNextCachedImageInfoAsync(
+        WallpaperCollection collection,
+        Func<string, bool> isAcceptable)
     {
         var cacheDir = GetCollectionCacheDir(collection.Id);
         var allCachedFiles = Directory.GetFiles(cacheDir);
@@ -110,7 +129,7 @@ public class CloudCacheManager : ICacheManager
                     if (files != null && files.Any())
                     {
                         var localPath = files[Random.Shared.Next(files.Count)];
-                        return new CachedImage(localPath, localPath);
+                        return new CachedImage(localPath, ImageIdentity.FromFilePath(localPath));
                     }
                 }
             }
@@ -118,32 +137,35 @@ public class CloudCacheManager : ICacheManager
             return null;
         }
 
-        FileInfo? oldestFile = null;
-        foreach (var path in allCachedFiles)
-        {
-            var fi = new FileInfo(path);
-            if (oldestFile == null || fi.CreationTime < oldestFile.CreationTime)
-                oldestFile = fi;
-        }
+        // Oldest first: the cache is a queue, and stepping past a rejected candidate means moving on
+        // to the next-oldest file rather than hunting for a random one.
+        var ordered = allCachedFiles
+            .Select(path => new FileInfo(path))
+            .OrderBy(fi => fi.CreationTime)
+            .ToList();
 
-        var selected = oldestFile?.FullName ?? allCachedFiles[0];
-        return new CachedImage(selected, ResolveDetectionKey(selected));
+        var selected = SelectCachedCandidateFile(ordered, isAcceptable);
+
+        return new CachedImage(selected.FullName, ImageIdentity.FromFilePath(selected.FullName));
     }
 
     /// <summary>
-    /// Recovers the stable detection key for a cached file.
-    ///
-    /// <para>
-    /// Downloaded cloud images are stored as <c>{sha256(remoteIdentifier)}{extension}</c>, so the
-    /// file-name stem is that hash and stays identical across download cycles — which is what lets
-    /// cached face detections survive the delete-after-apply behaviour. Local images keep their
-    /// own path as the key, since the path is already their stable identity.
-    /// </para>
+    /// Walks the cache oldest-first and returns the first file the acceptance rule allows. If the
+    /// rule rejects every file, the oldest one is returned anyway — the picture the cache has been
+    /// holding longest is the best available answer, and refusing to rotate would be worse.
     /// </summary>
-    private static string ResolveDetectionKey(string filePath)
+    private FileInfo SelectCachedCandidateFile(List<FileInfo> ordered, Func<string, bool> isAcceptable)
     {
-        var stem = Path.GetFileNameWithoutExtension(filePath);
-        return ImageKey.IsKey(stem) ? stem.ToLowerInvariant() : filePath;
+        int attempts = Math.Min(ordered.Count, MaxCandidateAttempts);
+
+        for (int i = 0; i < attempts; i++)
+        {
+            if (isAcceptable(ordered[i].FullName))
+                return ordered[i];
+        }
+
+        _logger.LogDebug("Repeat prevention relaxed — every cached picture is still inside the recent window, using the oldest");
+        return ordered[0];
     }
 
     public Task RefillCacheQueueAsync(WallpaperCollection collection, int targetCacheCount = 10)
@@ -237,7 +259,12 @@ public class CloudCacheManager : ICacheManager
 
             if (provider == null || !identifiers.Any()) continue;
 
-            var chosenId = identifiers[Random.Shared.Next(identifiers.Count)];
+            // The picture the download lands on has to be one that has not been applied recently,
+            // otherwise the cache refills itself with a picture that should not come back yet — the
+            // cached copy was deleted after the last apply, so the disk alone cannot know that.
+            var chosenId = await SelectRemoteCandidateAsync(collection, identifiers);
+            if (string.IsNullOrEmpty(chosenId)) continue;
+
             try
             {
                 var extension = Path.GetExtension(chosenId);
@@ -265,9 +292,53 @@ public class CloudCacheManager : ICacheManager
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to download image {Id} from WebDAV", chosenId);
+                _logger.LogWarning(ex, "Failed to download image {Id} from the cloud provider", chosenId);
             }
         }
+    }
+
+    /// <summary>
+    /// Draws a remote identifier that has not been applied recently. Draws are random, so a rejected
+    /// identifier is simply not drawn again rather than being excluded from a list; when every draw
+    /// is rejected the picture with the oldest apply wins, and when there is no history at all the
+    /// first draw is used exactly as before.
+    /// </summary>
+    private async Task<string?> SelectRemoteCandidateAsync(
+        WallpaperCollection collection,
+        List<string> identifiers)
+    {
+        if (!collection.AvoidRecentRepeats || identifiers.Count == 0)
+            return identifiers.Count == 0 ? null : identifiers[Random.Shared.Next(identifiers.Count)];
+
+        int rotationWindow = AppConstants.DeduplicationRotationWindow;
+        int timeWindowMinutes = AppConstants.DeduplicationTimeWindowMinutes;
+
+        var history = await _recentHistory.GetRecentShownAsync(
+            collection.Id,
+            Math.Min(rotationWindow + 1, AppConstants.DeduplicationMaxEntriesPerCollection));
+
+        if (history.Count == 0)
+            return identifiers[Random.Shared.Next(identifiers.Count)];
+
+        int attempts = Math.Min(identifiers.Count, MaxRemoteCandidateAttempts);
+
+        for (int i = 0; i < attempts; i++)
+        {
+            var candidate = identifiers[Random.Shared.Next(identifiers.Count)];
+
+            if (RepeatGuard.CanApply(
+                    history,
+                    ImageKey.Compute(candidate),
+                    rotationWindow,
+                    timeWindowMinutes,
+                    AppConstants.DeduplicationMaxDistinctImages,
+                    DateTime.UtcNow))
+            {
+                return candidate;
+            }
+        }
+
+        return RepeatGuard.PickFallback(history, identifiers, ImageKey.Compute);
     }
 
     /// <summary>

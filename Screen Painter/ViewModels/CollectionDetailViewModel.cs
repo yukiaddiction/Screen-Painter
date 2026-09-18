@@ -27,6 +27,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly IWallpaperService _wallpaperService;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
     private readonly IFramingOverrideService _framingOverrides;
+    private readonly IRecentImageHistory _recentHistory;
 
     private string _collectionId = string.Empty;
     private WallpaperCollection _currentCollection = new();
@@ -53,6 +54,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
                 OnPropertyChanged(nameof(IsTimerVisible));
                 // The framing switch projects this collection, so it has to be re-read as well.
                 OnPropertyChanged(nameof(IsAutoFramingEnabled));
+                OnPropertyChanged(nameof(IsAvoidRecentRepeatsEnabled));
             }
         }
     }
@@ -85,6 +87,27 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     /// than offering a setting that could not do anything.
     /// </summary>
     public bool IsAutoFramingSupported => AppConstants.IsAutoFramingSupported;
+
+    /// <summary>
+    /// Per-collection recent-repeat prevention. A picture applied within the last few rotations or
+    /// the last hour is passed over in favour of another one; a folder too small to satisfy the
+    /// window falls back to its least recently shown picture instead of failing to rotate.
+    /// </summary>
+    public bool IsAvoidRecentRepeatsEnabled
+    {
+        get => CurrentCollection?.AvoidRecentRepeats == true;
+        set
+        {
+            if (CurrentCollection == null || CurrentCollection.AvoidRecentRepeats == value)
+                return;
+
+            CurrentCollection.AvoidRecentRepeats = value;
+            OnPropertyChanged();
+            // Persisted the moment it is flipped, for the same reason as the framing switch: it is a
+            // single setting rather than part of the form.
+            _ = SaveAvoidRecentRepeatsAsync();
+        }
+    }
 
     public bool HasSavedCloudAccounts
     {
@@ -202,7 +225,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         ICacheManager cacheManager,
         IWallpaperService wallpaperService,
         IEnumerable<IStorageProvider> storageProviders,
-        IFramingOverrideService framingOverrides)
+        IFramingOverrideService framingOverrides,
+        IRecentImageHistory recentHistory)
     {
         _scheduler = scheduler;
         _secureStorage = secureStorage;
@@ -211,6 +235,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         _wallpaperService = wallpaperService;
         _storageProviders = storageProviders;
         _framingOverrides = framingOverrides;
+        _recentHistory = recentHistory;
 
         Title = "Edit Collection";
 
@@ -358,6 +383,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         OnPropertyChanged(nameof(IsOnHideEnabled));
         OnPropertyChanged(nameof(IsTimerVisible));
         OnPropertyChanged(nameof(IsAutoFramingEnabled));
+        OnPropertyChanged(nameof(IsAvoidRecentRepeatsEnabled));
     }
 
     private async Task SaveAutoFramingAsync()
@@ -369,6 +395,18 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[CollectionDetail AutoFraming Save Error]: {ex.Message}");
+        }
+    }
+
+    private async Task SaveAvoidRecentRepeatsAsync()
+    {
+        try
+        {
+            await _scheduler.SaveCollectionAsync(CurrentCollection);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Repeat Prevention Save Error]: {ex.Message}");
         }
     }
 
@@ -474,7 +512,14 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                await _wallpaperService.ApplyWallpaperAsync(selectedImage, CurrentCollection.Target, await _framingOverrides.ResolveFramingAsync(CurrentCollection, selectedImage));
+                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, CurrentCollection.Target, await _framingOverrides.ResolveFramingAsync(CurrentCollection, selectedImage));
+                if (applied)
+                {
+                    // A hand-picked wallpaper joins the repeat memory too, so the automatic rotation
+                    // does not put the same picture straight back on screen.
+                    await _recentHistory.RecordAppliedAsync(CurrentCollection.Id, selectedImage);
+                }
+
                 await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
             }
             else

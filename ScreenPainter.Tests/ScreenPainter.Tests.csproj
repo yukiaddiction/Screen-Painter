@@ -31,7 +31,12 @@
     <Compile Include="..\Screen Painter\Services\Security\CloudAccountResolver.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\RotationGate.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\SchedulePolicy.cs" />
+    <Compile Include="..\Screen Painter\Services\Scheduling\RepeatGuard.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\ImageKey.cs" />
+    <Compile Include="..\Screen Painter\Services\Imaging\ImageIdentity.cs" />
+    <Compile Include="..\Screen Painter\Services\Cache\ShownImage.cs" />
+    <Compile Include="..\Screen Painter\Services\Cache\RecentImageEntry.cs" />
+    <Compile Include="..\Screen Painter\Services\Cache\RecentImageHistory.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\FaceDetection.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\AutoFramingOptions.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\AutoFramingGate.cs" />

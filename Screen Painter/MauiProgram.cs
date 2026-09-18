@@ -48,6 +48,11 @@ public static class MauiProgram
         builder.Services.AddSingleton<IStorageProvider, OAuthStorageProvider>();
         
         // Register Cache Manager & Collection Scheduler Engine
+        builder.Services.AddSingleton<IRecentImageHistory>(sp => new RecentImageHistory(
+            System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "recent_images.json"),
+            sp.GetRequiredService<ILogger<RecentImageHistory>>(),
+            System.TimeSpan.FromHours(System.Math.Max(1, AppConstants.DeduplicationHistoryMaxAgeHours)),
+            AppConstants.DeduplicationMaxEntriesPerCollection));
         builder.Services.AddSingleton<ICacheManager, CloudCacheManager>();
         builder.Services.AddSingleton<ICollectionScheduler, CollectionScheduler>();
         builder.Services.AddSingleton<IStorageProviderResolver, StorageProviderResolver>();

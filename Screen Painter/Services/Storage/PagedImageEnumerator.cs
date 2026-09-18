@@ -139,7 +139,10 @@ public class PagedImageEnumerator
             PendingFolderIds = _pendingFolders.Select(f => f.Id).ToList(),
             VisitedDirs = _visitedDirs.ToList(),
             HadFailures = HasListingFailures,
-            IsComplete = !HasMore
+            // A listing that failed never finished, however empty the queues look. Without
+            // this, folders that failed to list are reported to the user as a completed
+            // scan, and the manifest caches that partial result for its whole TTL.
+            IsComplete = !HasMore && !HasListingFailures
         };
     }
 

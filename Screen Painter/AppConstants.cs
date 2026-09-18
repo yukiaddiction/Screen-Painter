@@ -16,8 +16,6 @@ public static class AppConstants
 
     // Foreground Service
     public static int ForegroundServicePollingIntervalSeconds => _settings.ForegroundService.PollingIntervalSeconds;
-    public static int ForegroundNotificationId => _settings.ForegroundService.NotificationId;
-    public static string ForegroundNotificationChannelId => _settings.ForegroundService.NotificationChannelId;
 
     // HTTP
     public static int HttpRequestTimeoutSeconds => _settings.Http.RequestTimeoutSeconds;
@@ -60,6 +58,14 @@ public static class AppConstants
     public static int AutoFramingCacheTtlDays => _settings.AutoFraming.CacheTtlDays;
     public static int AutoFramingMaxCacheEntries => _settings.AutoFraming.MaxCacheEntries;
     public const string AutoFramingPreferenceKey = "AutoFramingEnabled";
+
+    // Recent-Repeat Prevention
+    public static bool DeduplicationEnabledByDefault => _settings.Deduplication.EnabledByDefault;
+    public static int DeduplicationRotationWindow => _settings.Deduplication.RecentRotationWindow;
+    public static int DeduplicationTimeWindowMinutes => _settings.Deduplication.RecentTimeWindowMinutes;
+    public static int DeduplicationMaxDistinctImages => _settings.Deduplication.MaxDistinctImages;
+    public static int DeduplicationMaxEntriesPerCollection => _settings.Deduplication.MaxEntriesPerCollection;
+    public static int DeduplicationHistoryMaxAgeHours => _settings.Deduplication.HistoryMaxAgeHours;
 
     /// <summary>
     /// Face detection ships only in the Android build, because wallpaper management itself is

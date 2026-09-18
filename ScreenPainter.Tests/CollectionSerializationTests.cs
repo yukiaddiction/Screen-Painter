@@ -22,6 +22,7 @@ public class CollectionSerializationTests
         ScheduleStartTime = new TimeSpan(9, 0, 0),
         ScheduleEndTime = new TimeSpan(17, 30, 0),
         ScheduleDays = new List<DayOfWeek> { DayOfWeek.Monday, DayOfWeek.Friday },
+        AvoidRecentRepeats = false,
         Folders = new List<FolderSource>
         {
             new() { Id = "f1", Name = "Pics", PathOrUrl = "/storage/pics", Type = StorageType.Local }
@@ -50,6 +51,7 @@ public class CollectionSerializationTests
         Assert.Equal(original.ScheduleStartTime, restored.ScheduleStartTime);
         Assert.Equal(original.ScheduleEndTime, restored.ScheduleEndTime);
         Assert.Equal(original.ScheduleDays, restored.ScheduleDays);
+        Assert.Equal(original.AvoidRecentRepeats, restored.AvoidRecentRepeats);
         Assert.Single(restored.Folders);
         Assert.Equal("f1", restored.Folders[0].Id);
         Assert.Equal(StorageType.Local, restored.Folders[0].Type);

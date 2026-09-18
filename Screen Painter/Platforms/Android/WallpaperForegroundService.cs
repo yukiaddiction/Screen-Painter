@@ -33,6 +33,8 @@ public class WallpaperForegroundService : Service
     private ScreenAwakeReceiver? _awakeReceiver;
     private HomeKeyReceiver? _homeKeyReceiver;
     private CancellationTokenSource? _timerCts;
+    // Guards _timerCts so the start path and the timeout path cannot interleave.
+    private readonly object _timerCtsLock = new();
     private int _evaluationInProgress;
     private int _startReinitInProgress;
     private int _screenEventInProgress;
@@ -112,10 +114,15 @@ public class WallpaperForegroundService : Service
 
             GetLogger().LogInformation("Foreground service started");
 
-            _timerCts?.Cancel();
-            _timerCts?.Dispose();
-            _timerCts = new CancellationTokenSource();
-            _ = RunBackgroundTimerLoopAsync(_timerCts.Token);
+            CancellationToken loopToken;
+            lock (_timerCtsLock)
+            {
+                _timerCts?.Cancel();
+                _timerCts?.Dispose();
+                _timerCts = new CancellationTokenSource();
+                loopToken = _timerCts.Token;
+            }
+            _ = RunBackgroundTimerLoopAsync(loopToken);
 
             AlarmReceiver.Schedule(this);
 
@@ -145,6 +152,13 @@ public class WallpaperForegroundService : Service
         {
             GetLogger().LogWarning("Foreground service timeout reached (startId: {StartId}) — stopping and scheduling restart", startId);
             AlarmReceiver.Schedule(this);
+            // Stop the polling loop as well: StopSelf alone leaves it running, so the
+            // watchdog restart would then produce two concurrent loops. Cancelled, not
+            // disposed, because the loop still holds the token.
+            lock (_timerCtsLock)
+            {
+                _timerCts?.Cancel();
+            }
             StopForeground(StopForegroundFlags.Remove);
             StopSelf();
         }
@@ -248,7 +262,7 @@ public class WallpaperForegroundService : Service
             if (tickCount % 60 == 0)
             {
                 GetLogger().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} total rotations",
-                    tickCount * delaySeconds / 60,
+                    tickCount * delaySeconds * 2 / 60,
                     Gate.Count);
             }
         }

@@ -234,6 +234,20 @@
                 </Grid>
             </Border>
 
+            <!-- Prevent Recent Repeats (per collection) -->
+            <Border Style="{StaticResource SectionBorder}">
+                <Grid ColumnDefinitions="*, Auto">
+                    <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                        <Label Text="Avoid Recent Repeats" Style="{StaticResource BodyBoldLabel}" 
+                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+                        <Label Text="Passes over a picture shown in the last few rotations or the last hour. A small folder falls back to its oldest picture rather than skipping a rotation." 
+                               Style="{StaticResource SmallCaptionLabel}" />
+                    </VerticalStackLayout>
+                    <Switch Grid.Column="1" IsToggled="{Binding IsAvoidRecentRepeatsEnabled}" 
+                            Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
             <!-- Framing & Image Adjustments -->
             <Button Text="Adjust Picture Framing / Ratio" Command="{Binding EditFramingCommand}" Style="{StaticResource ActionButton}" HeightRequest="{StaticResource StandardButtonHeight}" />
 

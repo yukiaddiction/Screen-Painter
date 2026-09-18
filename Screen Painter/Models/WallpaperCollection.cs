@@ -105,6 +105,15 @@ public class WallpaperCollection : INotifyPropertyChanged
     public bool AutoFramingEnabled { get => _autoFramingEnabled; set { if (_autoFramingEnabled != value) { _autoFramingEnabled = value; OnPropertyChanged(); } } }
     private bool _autoFramingEnabled;
 
+    /// <summary>
+    /// When enabled, a picture that was applied within the last few rotations or the last hour is
+    /// passed over in favour of another one. A folder too small to satisfy the window falls back to
+    /// its least recently shown picture rather than failing to rotate.
+    /// </summary>
+    [JsonPropertyName("avoidRecentRepeats")]
+    public bool AvoidRecentRepeats { get => _avoidRecentRepeats; set { if (_avoidRecentRepeats != value) { _avoidRecentRepeats = value; OnPropertyChanged(); } } }
+    private bool _avoidRecentRepeats = true;
+
     [JsonIgnore]
     public string? PreviewImagePath { get => _previewImagePath; set { if (_previewImagePath != value) { _previewImagePath = value; OnPropertyChanged(); OnPropertyChanged(nameof(PreviewImageSource)); } } }
     private string? _previewImagePath;

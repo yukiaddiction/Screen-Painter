@@ -134,8 +134,14 @@ public class LocalStorageProvider : IStorageProvider
                         var filePath = cursor.GetString(dataColumn);
                         if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
                         {
-                            // Match file under target directory or enumerate all valid images if direct dir match fails
-                            if (string.IsNullOrEmpty(targetPath) || filePath.StartsWith(targetPath, StringComparison.OrdinalIgnoreCase))
+                            // Require the separator boundary: a plain StartsWith made the
+                            // folder "/Pictures" also match "/Pictures2/...", pulling in
+                            // pictures from a neighbouring folder.
+                            var targetPrefix = targetPath.EndsWith("/", StringComparison.Ordinal)
+                                ? targetPath
+                                : targetPath + "/";
+
+                            if (string.IsNullOrEmpty(targetPath) || filePath.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase))
                             {
                                 var ext = Path.GetExtension(filePath).ToLowerInvariant();
                                 if (ImageExtensions.Valid.Contains(ext) && !resultList.Contains(filePath))

@@ -104,10 +104,15 @@ public class OAuthStorageProvider : IStorageProvider
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
 
+            // The caller consumes the returned stream AFTER this method returns, so the
+            // bytes must be buffered while the response is still alive. Returning
+            // response.Content's stream handed back a stream that this method's own
+            // `using` disposed on exit, so every OAuth image download failed on first read.
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
             if (response.IsSuccessStatusCode)
             {
-                return await response.Content.ReadAsStreamAsync();
+                var bytes = await response.Content.ReadAsByteArrayAsync();
+                return new MemoryStream(bytes, writable: false);
             }
         }
         catch (Exception ex)

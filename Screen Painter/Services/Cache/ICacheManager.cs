@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Screen_Painter.Models;
@@ -41,6 +42,16 @@ public interface ICacheManager
     /// detection key so a caller can cache derived analysis across delete-and-redownload cycles.
     /// </summary>
     Task<CachedImage?> PopNextCachedImageInfoAsync(WallpaperCollection collection);
+
+    /// <summary>
+    /// Same selection as <see cref="PopNextCachedImageInfoAsync(WallpaperCollection)"/>, but the
+    /// caller supplies the acceptance rule. Candidates the rule rejects are stepped past instead of
+    /// being applied, which is how the same picture is kept from coming back too soon; a predicate
+    /// that accepts everything behaves exactly like the plain overload.
+    /// </summary>
+    Task<CachedImage?> PopNextCachedImageInfoAsync(
+        WallpaperCollection collection,
+        Func<string, bool> isAcceptable);
 
     Task RefillCacheQueueAsync(WallpaperCollection collection, int targetCacheCount = 10);
     Task<List<string>> GetCachedImagesAsync(string collectionId);

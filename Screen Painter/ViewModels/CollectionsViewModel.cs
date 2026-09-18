@@ -27,6 +27,7 @@ public class CollectionsViewModel : BaseViewModel
     private readonly ICacheManager _cacheManager;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
     private readonly IFramingOverrideService _framingOverrides;
+    private readonly IRecentImageHistory _recentHistory;
     private CancellationTokenSource? _loadCts;
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
     private static bool _foregroundServiceStarted;
@@ -49,6 +50,7 @@ public class CollectionsViewModel : BaseViewModel
         ICacheManager cacheManager,
         IEnumerable<IStorageProvider> storageProviders,
         IFramingOverrideService framingOverrides,
+        IRecentImageHistory recentHistory,
         ILogger<CollectionsViewModel> logger)
     {
         _scheduler = scheduler;
@@ -56,6 +58,7 @@ public class CollectionsViewModel : BaseViewModel
         _cacheManager = cacheManager;
         _storageProviders = storageProviders;
         _framingOverrides = framingOverrides;
+        _recentHistory = recentHistory;
         _logger = logger;
         Title = "Wallpaper Collections";
 
@@ -117,6 +120,7 @@ public class CollectionsViewModel : BaseViewModel
 
             await EnsureBatteryOptimizationExemptionAsync();
             await EnsureExactAlarmPermissionAsync();
+            await EnsureNotificationPermissionAsync();
             await EnsureUsageStatsPermissionAsync();
 
             _permissionsPrompted = true;
@@ -213,6 +217,38 @@ public class CollectionsViewModel : BaseViewModel
         catch (Exception ex)
         {
             Debug.WriteLine($"[Exact Alarm Prompt Error]: {ex.Message}");
+        }
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    private async Task EnsureNotificationPermissionAsync()
+    {
+#if ANDROID
+        try
+        {
+            if (!OperatingSystem.IsAndroidVersionAtLeast(33))
+                return;
+
+            var status = await Permissions.CheckStatusAsync<Permissions.PostNotifications>();
+            if (status == PermissionStatus.Granted)
+                return;
+
+            bool answer = await ShellHelper.DisplayAlert(
+                "Allow Notifications",
+                "Screen Painter runs its wallpaper rotation from a background service. Android only keeps that service visible while its notification is shown, so without this permission you get no indication that rotation is running. Please allow notifications on the next prompt.",
+                "Allow",
+                "Later");
+
+            if (!answer)
+                return;
+
+            await Permissions.RequestAsync<Permissions.PostNotifications>();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[Notification Permission Error]: {ex.Message}");
         }
 #else
         await Task.CompletedTask;
@@ -443,7 +479,14 @@ public class CollectionsViewModel : BaseViewModel
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
+                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
+                if (applied)
+                {
+                    // A hand-picked wallpaper joins the repeat memory too, so the automatic rotation
+                    // does not put the same picture straight back on screen.
+                    await _recentHistory.RecordAppliedAsync(collection.Id, selectedImage);
+                }
+
                 await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Successfully applied new wallpaper from '{collection.Name}' to your device!", "OK");
             }
             else
@@ -494,7 +537,12 @@ public class CollectionsViewModel : BaseViewModel
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
+                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
+                if (applied)
+                {
+                    await _recentHistory.RecordAppliedAsync(collection.Id, selectedImage);
+                }
+
                 await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active! Applied initial wallpaper to device.", "OK");
             }
             else

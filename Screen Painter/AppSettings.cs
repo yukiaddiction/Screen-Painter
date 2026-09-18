@@ -11,6 +11,7 @@ public class AppSettings
     public WakeLockSettings WakeLock { get; set; } = new();
     public GallerySettings Gallery { get; set; } = new();
     public AutoFramingSettings AutoFraming { get; set; } = new();
+    public DeduplicationSettings Deduplication { get; set; } = new();
     public ApplicationSettings App { get; set; } = new();
 }
 
@@ -24,8 +25,6 @@ public class WallpaperSettings
 public class ForegroundServiceSettings
 {
     public int PollingIntervalSeconds { get; set; } = 10;
-    public int NotificationId { get; set; } = 1001;
-    public string NotificationChannelId { get; set; } = "screen_painter_service_channel";
 }
 
 public class HttpSettings
@@ -119,4 +118,35 @@ public class AutoFramingSettings
 
     /// <summary>Maximum number of cached detections kept on disk.</summary>
     public int MaxCacheEntries { get; set; } = 2000;
+}
+
+/// <summary>
+/// Preventing a picture from coming back too soon. The numbers are shared by every collection;
+/// each collection decides only whether the protection applies to it.
+/// </summary>
+public class DeduplicationSettings
+{
+    /// <summary>Default state for newly created collections; each collection can override it.</summary>
+    public bool EnabledByDefault { get; set; } = true;
+
+    /// <summary>
+    /// How many rotations a picture stays out of the pool. Clamped per collection to one less than
+    /// the number of pictures available, so a small folder cannot be locked out of rotating.
+    /// </summary>
+    public int RecentRotationWindow { get; set; } = 5;
+
+    /// <summary>How long a picture stays out of the pool, in minutes.</summary>
+    public int RecentTimeWindowMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// Below this many distinct pictures the rule is advisory only — a pool smaller than the
+    /// rotation window cannot honour a strict no-repeat.
+    /// </summary>
+    public int MaxDistinctImages { get; set; } = 10;
+
+    /// <summary>Rotations remembered per collection.</summary>
+    public int MaxEntriesPerCollection { get; set; } = 50;
+
+    /// <summary>How long a remembered rotation stays relevant, in hours.</summary>
+    public int HistoryMaxAgeHours { get; set; } = 24;
 }
