@@ -100,7 +100,8 @@ public class CloudCacheManager : ICacheManager
         var allCachedFiles = Directory.GetFiles(cacheDir);
         if (allCachedFiles.Length == 0)
         {
-            if (_refillsInProgress.TryAdd(collection.Id, true))
+            bool prefillStarted = _refillsInProgress.TryAdd(collection.Id, true);
+            if (prefillStarted)
             {
                 _ = Task.Run(async () =>
                 {
@@ -118,6 +119,12 @@ public class CloudCacheManager : ICacheManager
                     }
                 });
             }
+
+            // Names the moment the collection runs dry, and says whether a refill was actually
+            // started or one was already in flight. Without it the log could only show rotation
+            // failing later, never the refill that did not happen.
+            _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
+                collection.Name, prefillStarted ? "started" : "already in progress");
 
             var localFolder = collection.Folders?.FirstOrDefault(f => f.Type == StorageType.Local);
             if (localFolder != null)
@@ -220,36 +227,63 @@ public class CloudCacheManager : ICacheManager
 
     private async Task DownloadRandomCloudImagesAsync(WallpaperCollection collection, int count)
     {
-        var cloudFolders = collection.Folders.Where(f => f.IsActive && f.Type != StorageType.Local).ToList();
+        var activeFolders = collection.Folders?.Where(f => f.IsActive).ToList() ?? new List<FolderSource>();
+        var cloudFolders = activeFolders.Where(f => f.Type != StorageType.Local).ToList();
         if (!cloudFolders.Any())
+        {
+            // Without this the routine returns in silence and the caller never learns that a
+            // collection which looks enabled is configured with nothing that can be downloaded.
+            _logger.LogWarning("Cache refill skipped — collection: {Name}, no active cloud folder (folders configured: {Total}, active: {Active})",
+                collection.Name, collection.Folders?.Count ?? 0, activeFolders.Count);
             return;
+        }
 
         var folderImages = new Dictionary<FolderSource, List<string>>();
         foreach (var folder in cloudFolders)
         {
             var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
-            if (provider != null)
+            if (provider == null)
             {
-                try
+                _logger.LogWarning("No storage provider registered for {Type} — folder {Name} skipped during cache refill",
+                    folder.Type, folder.Name);
+                continue;
+            }
+
+            try
+            {
+                var ids = await provider.ListImageIdentifiersAsync(folder).ConfigureAwait(false);
+                if (ids != null && ids.Any())
                 {
-                    var ids = await provider.ListImageIdentifiersAsync(folder).ConfigureAwait(false);
-                    if (ids != null && ids.Any())
-                    {
-                        folderImages[folder] = ids;
-                    }
+                    folderImages[folder] = ids;
+                    _logger.LogInformation("Cache refill — folder {Name} ({Type}) listed {Count} images",
+                        folder.Name, folder.Type, ids.Count);
                 }
-                catch (Exception ex)
+                else
                 {
-                    _logger.LogWarning(ex, "Failed to list files for folder {Name}", folder.Name);
+                    // The listing succeeded but produced nothing. Either the folder really is empty
+                    // or the provider swallowed a failure — the provider logs which one it was.
+                    _logger.LogWarning("Cache refill — folder {Name} ({Type}) listed 0 images",
+                        folder.Name, folder.Type);
                 }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to list files for folder {Name}", folder.Name);
             }
         }
 
         if (!folderImages.Any())
+        {
+            // This is the failure the rotation log cannot show: the refill is asked for pictures,
+            // the folder listing answers with nothing, and the download loop below never runs.
+            _logger.LogWarning("Cache refill — collection: {Name}, no image list available for any cloud folder; {Count} download(s) not attempted",
+                collection.Name, count);
             return;
+        }
 
         var cacheDir = GetCollectionCacheDir(collection.Id);
         var allCloudFoldersWithImages = folderImages.Keys.ToList();
+        int downloaded = 0, alreadyCached = 0, noIdentifier = 0, failed = 0;
 
         for (int i = 0; i < count; i++)
         {
@@ -257,28 +291,45 @@ public class CloudCacheManager : ICacheManager
             var identifiers = folderImages[folder];
             var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
 
-            if (provider == null || !identifiers.Any()) continue;
+            if (provider == null || !identifiers.Any())
+            {
+                noIdentifier++;
+                continue;
+            }
 
             // The picture the download lands on has to be one that has not been applied recently,
             // otherwise the cache refills itself with a picture that should not come back yet — the
             // cached copy was deleted after the last apply, so the disk alone cannot know that.
             var chosenId = await SelectRemoteCandidateAsync(collection, identifiers);
-            if (string.IsNullOrEmpty(chosenId)) continue;
+            if (string.IsNullOrEmpty(chosenId))
+            {
+                noIdentifier++;
+                continue;
+            }
+
+            var extension = Path.GetExtension(chosenId);
+            if (string.IsNullOrEmpty(extension))
+                extension = ".jpg";
+
+            var localFileName = $"{ImageKey.Compute(chosenId)}{extension}";
+            var targetPath = Path.Combine(cacheDir, localFileName);
+
+            if (File.Exists(targetPath))
+            {
+                alreadyCached++;
+                continue;
+            }
 
             try
             {
-                var extension = Path.GetExtension(chosenId);
-                if (string.IsNullOrEmpty(extension))
-                    extension = ".jpg";
-
-                var localFileName = $"{ImageKey.Compute(chosenId)}{extension}";
-                var targetPath = Path.Combine(cacheDir, localFileName);
-
-                if (File.Exists(targetPath))
-                    continue;
-
                 using var stream = await provider.DownloadImageStreamAsync(folder, chosenId);
-                if (stream == null) continue;
+                if (stream == null)
+                {
+                    // The provider reported the reason; counting it here keeps the running total
+                    // honest so a silent zero-progress refill can never happen again.
+                    failed++;
+                    continue;
+                }
 
                 using (var localStream = File.Create(targetPath))
                 {
@@ -287,13 +338,37 @@ public class CloudCacheManager : ICacheManager
                     await localStream.FlushAsync();
                 }
 
+                downloaded++;
                 await WarmAutoFramingAsync(targetPath, chosenId, collection);
                 EnforceCacheSizeLimit(cacheDir);
             }
             catch (Exception ex)
             {
+                failed++;
+                // A transfer that dies mid-body leaves a truncated file behind; it would be served
+                // as a wallpaper later, so drop it rather than keep a half picture.
+                TryDeletePartialDownload(targetPath);
                 _logger.LogWarning(ex, "Failed to download image {Id} from the cloud provider", chosenId);
             }
+        }
+
+        _logger.LogInformation("Cache refill finished — collection: {Name}, downloaded: {Downloaded}, already cached: {Cached}, no candidate: {NoCandidate}, failed: {Failed}",
+            collection.Name, downloaded, alreadyCached, noIdentifier, failed);
+    }
+
+    private static void TryDeletePartialDownload(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Still held open by the failed transfer — the next refill overwrites it.
+        }
+        catch (UnauthorizedAccessException)
+        {
         }
     }
 

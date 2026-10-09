@@ -6,10 +6,13 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Models;
 using Screen_Painter.Services.Security;
 
@@ -40,7 +43,23 @@ public class WebDavDirectoryListing
 public class WebDavStorageProvider : IStorageProvider
 {
     private readonly ISecureStorageService _secureStorage;
+
+    /// <summary>
+    /// Every failure below used to be swallowed into an empty list or a null stream, which left the
+    /// cache refill with nothing to download and nothing in the log to explain why. The provider is
+    /// constructed through DI, so it can report through the same file log as everything else.
+    /// </summary>
+    private readonly ILogger<WebDavStorageProvider> _logger;
+
     private static readonly HttpClient HttpClient;
+
+    /// <summary>
+    /// Downloads get their own client. The shared one is capped by
+    /// <see cref="AppConstants.HttpRequestTimeoutSeconds"/> (30s), which — with
+    /// HttpCompletionOption.ResponseHeadersRead — covers the whole body transfer, so a slow phone
+    /// link truncates a perfectly good download and the caller only ever saw a silent null.
+    /// </summary>
+    private static readonly HttpClient DownloadHttpClient;
 
     private static XDocument ParseWebDavXml(string xml)
     {
@@ -106,13 +125,27 @@ public class WebDavStorageProvider : IStorageProvider
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
         HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0");
+
+        var downloadHandler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        };
+        DownloadHttpClient = new HttpClient(downloadHandler)
+        {
+            Timeout = TimeSpan.FromSeconds(AppConstants.HttpDownloadTimeoutSeconds),
+            DefaultRequestVersion = HttpVersion.Version11,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+        };
+        DownloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0");
     }
 
     public StorageType SupportedType => StorageType.WebDav;
 
-    public WebDavStorageProvider(ISecureStorageService secureStorage)
+    public WebDavStorageProvider(ISecureStorageService secureStorage, ILoggerFactory? loggerFactory = null)
     {
         _secureStorage = secureStorage;
+        _logger = loggerFactory?.CreateLogger<WebDavStorageProvider>() ?? NullLogger<WebDavStorageProvider>.Instance;
     }
 
     private static string? GetOriginHost(string url)
@@ -418,14 +451,39 @@ public class WebDavStorageProvider : IStorageProvider
     {
         var result = new List<string>();
         if (string.IsNullOrEmpty(folderSource.PathOrUrl))
+        {
+            _logger.LogWarning("WebDAV listing skipped for folder {Name} — no URL configured", folderSource.Name);
             return result;
+        }
 
         var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
         var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var resultSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await ScanWebDavDirectoryRecursiveAsync(folderSource, NormalizeWebDavUrl(folderSource.PathOrUrl), result, visited, resultSet, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password);
+
+        // Declared outside the try so the outcome can be reported after the scan unwinds.
+        ExceptionDispatchInfo? failure = null;
+        try
+        {
+            await ScanWebDavDirectoryRecursiveAsync(folderSource, NormalizeWebDavUrl(folderSource.PathOrUrl), result, visited, resultSet, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password);
+        }
+        catch (Exception ex)
+        {
+            // Previously swallowed here, which turned every listing failure into an empty list and
+            // left the cache refill with nothing to download and nothing in the log to explain it.
+            failure = ExceptionDispatchInfo.Capture(ex);
+        }
+
+        _logger.LogInformation("WebDAV listing — folder: {Name}, url: {Url}, images: {Count}, directories visited: {Visited}",
+            folderSource.Name, folderSource.PathOrUrl, result.Count, visited.Count);
+
+        if (failure != null)
+        {
+            _logger.LogWarning(failure.SourceException, "WebDAV listing failed — folder: {Name}, url: {Url}, images recovered before the failure: {Count}",
+                folderSource.Name, folderSource.PathOrUrl, result.Count);
+        }
+
         return result;
     }
 
@@ -526,13 +584,30 @@ public class WebDavStorageProvider : IStorageProvider
 
         visitedUrls.Add(currentUrl);
 
+        ExceptionDispatchInfo? scanFailure = null;
         try
         {
             var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, username, password);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
+                {
+                    // The whole subtree is abandoned here. Logged, because this is the exact point
+                    // where a stale credential or an expired session used to produce an empty
+                    // folder listing that nothing anywhere reported.
+                    if (currentDepth == 0)
+                    {
+                        _logger.LogWarning("WebDAV list failed — HTTP {Status} {Reason} at {Url}",
+                            (int)response.StatusCode, response.ReasonPhrase, finalUrl);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("WebDAV list skipped subfolder — HTTP {Status} {Reason} at {Url}",
+                            (int)response.StatusCode, response.ReasonPhrase, finalUrl);
+                    }
+
                     return;
+                }
             }
 
             var doc = ParseWebDavXml(xmlContent);
@@ -577,9 +652,15 @@ public class WebDavStorageProvider : IStorageProvider
                 await ScanWebDavDirectoryRecursiveAsync(folderSource, subUrl, resultList, visitedUrls, resultSet, currentDepth + 1, maxDepth, username, password);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Suppress
+            scanFailure = ExceptionDispatchInfo.Capture(ex);
+        }
+
+        if (scanFailure != null)
+        {
+            _logger.LogWarning(scanFailure.SourceException, "WebDAV scan failed for directory {Url} — {Type}: {Message}",
+                currentUrl, scanFailure.SourceException.GetType().Name, scanFailure.SourceException.Message);
         }
     }
 
@@ -653,11 +734,22 @@ public class WebDavStorageProvider : IStorageProvider
             {
                 var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                 // Only forward Basic auth within the same origin.
-                if (GetOriginHost(currentUrl) == originHost)
+                bool sameOrigin = GetOriginHost(currentUrl) == originHost;
+                if (sameOrigin)
                     AddBasicAuth(request, username, password);
 
-                var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                HttpResponseMessage? response;
+                try
+                {
+                    response = await DownloadHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                }
+                catch (Exception ex)
+                {
+                    response = await RetryDownloadRequestAsync(request, currentUrl, sameOrigin, username, password, ex);
+                }
 
+                if (response == null)
+                    return null;
                 if (response.StatusCode == HttpStatusCode.MovedPermanently ||
                     response.StatusCode == HttpStatusCode.Found ||
                     response.StatusCode == HttpStatusCode.SeeOther ||
@@ -675,15 +767,46 @@ public class WebDavStorageProvider : IStorageProvider
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return await response.Content.ReadAsStreamAsync();
+                    // The response is handed to the caller owned by the stream, so disposing the
+                    // stream releases the connection. Returning the bare content stream left the
+                    // HttpResponseMessage alive for the life of the process, pinning a pooled
+                    // connection per download until the server aborted it.
+                    var contentStream = await response.Content.ReadAsStreamAsync();
+                    return new DownloadResponseStream(contentStream, response);
+                }
+
+                var status = response.StatusCode;
+                var reason = response.ReasonPhrase;
+                string bodySnippet = string.Empty;
+                try
+                {
+                    var body = await response.Content.ReadAsStringAsync();
+                    bodySnippet = SummarizeBody(body);
+                }
+                catch
+                {
+                    // Body is optional context; the status code alone is already diagnostic.
                 }
 
                 response.Dispose();
+                _logger.LogWarning("WebDAV download failed — HTTP {Status} {Reason}{Body} (url: {Url})",
+                    (int)status, reason, bodySnippet, currentUrl);
+
+                if (IsRetryableStatus(status) && await DelayBeforeRetryAsync())
+                {
+                    continue;
+                }
             }
+
+            _logger.LogWarning("WebDAV download gave up after {Attempts} attempt(s) — {Url}",
+                maxRedirects, imageIdentifier);
         }
-        catch
+        catch (Exception ex)
         {
-            // Suppress
+            // Never silent again: a timeout, a transport abort and a malformed URL all land here,
+            // and all three used to leave the caller with a null and the log with nothing.
+            _logger.LogWarning(ex, "WebDAV download failed for {Url} — {Type}: {Message}",
+                imageIdentifier, ex.GetType().Name, ex.Message);
         }
         finally
         {
@@ -691,5 +814,121 @@ public class WebDavStorageProvider : IStorageProvider
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// One retry for a request that never produced a response. Pooled connections are dropped by
+    /// servers while they sit idle, so the first attempt after a quiet spell can fail on a socket
+    /// that looked healthy — the retry is what makes a download survive that. A second failure is
+    /// left to the caller's handler, which reports it once.
+    /// </summary>
+    private async Task<HttpResponseMessage> RetryDownloadRequestAsync(
+        HttpRequestMessage failedRequest,
+        string currentUrl,
+        bool sameOrigin,
+        string username,
+        string password,
+        Exception firstFailure)
+    {
+        _logger.LogWarning(firstFailure, "WebDAV download request failed (will retry once) — {Url} — {Type}: {Message}",
+            currentUrl, firstFailure.GetType().Name, firstFailure.Message);
+
+        failedRequest.Dispose();
+        await Task.Delay(500).ConfigureAwait(false);
+
+        var retryRequest = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+        if (sameOrigin)
+            AddBasicAuth(retryRequest, username, password);
+
+        return await DownloadHttpClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead);
+    }
+
+    private static bool IsRetryableStatus(HttpStatusCode status)
+    {
+        int code = (int)status;
+        return status == HttpStatusCode.RequestTimeout ||
+               code == 429 ||
+               code >= 500;
+    }
+
+    private static async Task<bool> DelayBeforeRetryAsync()
+    {
+        await Task.Delay(750).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// First line of an error response, shortened. Servers answer a failed WebDAV GET with an HTML
+    /// or XML error page, and its opening words are what separate a rate limit from a bad path.
+    /// </summary>
+    private static string SummarizeBody(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return string.Empty;
+
+        var flattened = string.Join(" ", body.Split(new[] { '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        if (flattened.Length > 200)
+            flattened = flattened.Substring(0, 200) + "…";
+
+        return $" — {flattened}";
+    }
+
+    /// <summary>
+    /// Keeps the owning response alive until the caller is finished with the body, then disposes it.
+    /// </summary>
+    private sealed class DownloadResponseStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly HttpResponseMessage _response;
+        private bool _disposed;
+
+        public DownloadResponseStream(Stream inner, HttpResponseMessage response)
+        {
+            _inner = inner;
+            _response = response;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => _inner.CanWrite;
+        public override long Length => _inner.Length;
+
+        public override long Position
+        {
+            get => _inner.Position;
+            set => _inner.Position = value;
+        }
+
+        public override void Flush() => _inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override void SetLength(long value) => _inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+            => _inner.CopyToAsync(destination, bufferSize, cancellationToken);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (!_disposed && disposing)
+            {
+                _disposed = true;
+                _inner.Dispose();
+                _response.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            if (!_disposed)
+            {
+                _disposed = true;
+                await _inner.DisposeAsync().ConfigureAwait(false);
+                _response.Dispose();
+            }
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

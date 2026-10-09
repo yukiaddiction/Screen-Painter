@@ -30,6 +30,13 @@ public class ForegroundServiceSettings
 public class HttpSettings
 {
     public int RequestTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Wallpaper downloads are far larger than a PROPFIND, so they get their own budget. Thirty
+    /// seconds covers the whole body transfer and truncates a slow but healthy mobile download.
+    /// </summary>
+    public int DownloadTimeoutSeconds { get; set; } = 180;
+
     public int MaxRedirects { get; set; } = 5;
     public int PooledConnectionLifetimeMinutes { get; set; } = 5;
 }

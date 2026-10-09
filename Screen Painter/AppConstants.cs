@@ -19,6 +19,7 @@ public static class AppConstants
 
     // HTTP
     public static int HttpRequestTimeoutSeconds => _settings.Http.RequestTimeoutSeconds;
+    public static int HttpDownloadTimeoutSeconds => _settings.Http.DownloadTimeoutSeconds;
     public static int MaxHttpRedirects => _settings.Http.MaxRedirects;
 
     // WebDAV
