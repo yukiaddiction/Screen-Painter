@@ -5,260 +5,325 @@
              xmlns:models="clr-namespace:Screen_Painter.Models"
              x:Class="Screen_Painter.Views.CollectionDetailPage"
              x:DataType="vm:CollectionDetailViewModel"
-             Title="Configure Collection"
+             Title="Configure"
+             Shell.NavBarIsVisible="False"
              BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
 
-    <ScrollView>
-        <VerticalStackLayout Padding="{StaticResource PageMargin}" Spacing="{StaticResource SectionSpacing}">
-            <!-- Basic Config -->
-            <Border Style="{StaticResource SectionBorder}">
-                <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
-                    <Label Text="General Settings" Style="{StaticResource SectionTitleLabel}" />
+    <Grid RowDefinitions="Auto, *">
 
-                    <Label Text="Collection Name" Style="{StaticResource InputLabel}" />
-                    <Entry Text="{Binding CurrentCollection.Name}" 
-                           TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
-                           PlaceholderColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" 
-                           BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <Grid Grid.Row="0" Padding="8,14,24,8" ColumnDefinitions="Auto, *" ColumnSpacing="4">
+            <Button Grid.Column="0" Text="&#x2039;" Clicked="OnBackClicked"
+                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="40" Padding="0" VerticalOptions="Center" />
+            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                <Label Text="Configure" Style="{StaticResource MaterialHeaderTitle}" />
+                <Label Text="Rotation, schedule and picture sources" Style="{StaticResource MaterialHeaderSub}" />
+            </VerticalStackLayout>
+        </Grid>
 
-                    <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}">
-                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                            <Label Text="Target Screen" Style="{StaticResource InputLabel}" />
-                            <Picker ItemsSource="{Binding TargetScreens}" 
-                                     SelectedItem="{Binding CurrentCollection.Target}" 
-                                     TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
-                                     BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <ScrollView Grid.Row="1" Padding="20,4,20,28">
+            <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
+
+                <!-- Basic Config -->
+                <Border Style="{StaticResource MaterialSection}">
+                    <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
+                        <Label Text="General Settings" Style="{StaticResource MaterialRowTitle}" />
+
+                        <VerticalStackLayout Spacing="{StaticResource MinimalSpacing}">
+                            <Label Text="Collection Name" Style="{StaticResource MaterialFieldLabel}" />
+                            <Border Style="{StaticResource MaterialField}">
+                                <Entry Text="{Binding CurrentCollection.Name}" Style="{StaticResource MaterialFieldEntry}" />
+                            </Border>
                         </VerticalStackLayout>
 
-                        <VerticalStackLayout Grid.Column="1" Spacing="{StaticResource MinimalSpacing}">
-                            <Label Text="Rotation Triggers" Style="{StaticResource InputLabel}" />
-                            <Label Text="Enable one or both" Style="{StaticResource SmallCaptionLabel}" />
-                        </VerticalStackLayout>
-                    </Grid>
-
-                    <!-- Trigger Toggles (Timer + Screen Wake can run simultaneously) -->
-                    <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
-                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                            <Label Text="Rotate on Timer" Style="{StaticResource BodyBoldLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Change wallpaper on a fixed interval" Style="{StaticResource SmallCaptionLabel}" />
-                        </VerticalStackLayout>
-                        <Switch Grid.Column="1" IsToggled="{Binding IsTimerEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                    </Grid>
-
-                    <!-- Timer Interval Input (Visible ONLY when Timer trigger is enabled) -->
-                    <VerticalStackLayout Spacing="{StaticResource MinimalSpacing}" IsVisible="{Binding IsTimerVisible}">
-                        <Label Text="Timer Interval (Minutes, min 1)" Style="{StaticResource InputLabel}" />
-                        <Entry Text="{Binding CurrentCollection.TimerIntervalMinutes}" Keyboard="Numeric" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
-                               BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
-                    </VerticalStackLayout>
-
-                    <!-- Screen Wake Toggle -->
-                    <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
-                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                            <Label Text="Rotate on Screen Wake" Style="{StaticResource BodyBoldLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Change wallpaper when the screen turns off" Style="{StaticResource SmallCaptionLabel}" />
-                        </VerticalStackLayout>
-                        <Switch Grid.Column="1" IsToggled="{Binding IsScreenAwakeEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                    </Grid>
-
-                    <!-- On Visible: Reveal / Hide -->
-                    <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
-                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                            <Label Text="Rotate On Reveal" Style="{StaticResource BodyBoldLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Change wallpaper when it becomes visible (unlock + return home)" Style="{StaticResource SmallCaptionLabel}" />
-                        </VerticalStackLayout>
-                        <Switch Grid.Column="1" IsToggled="{Binding IsOnRevealEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                    </Grid>
-
-                    <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
-                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                            <Label Text="Rotate On Hide" Style="{StaticResource BodyBoldLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Change wallpaper the moment it gets hidden (opening any app from home)" Style="{StaticResource SmallCaptionLabel}" />
-                        </VerticalStackLayout>
-                        <Switch Grid.Column="1" IsToggled="{Binding IsOnHideEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                    </Grid>
-                </VerticalStackLayout>
-            </Border>
-
-            <!-- Time Window & Day Schedule -->
-            <Border Style="{StaticResource SectionBorder}">
-                <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
-                    <Grid ColumnDefinitions="*, Auto">
-                        <VerticalStackLayout Grid.Column="0">
-                            <Label Text="Time &amp; Day Schedule" Style="{StaticResource SectionTitleLabel}" />
-                            <Label Text="Restrict rotation to specific times &amp; days" Style="{StaticResource CaptionLabel}" />
-                        </VerticalStackLayout>
-                        <Switch IsToggled="{Binding CurrentCollection.IsScheduleEnabled}" Style="{StaticResource ThemedSwitch}" />
-                    </Grid>
-
-                    <!-- Schedule Controls (Visible when schedule enabled) -->
-                    <VerticalStackLayout Spacing="{StaticResource ItemSpacing}" IsVisible="{Binding CurrentCollection.IsScheduleEnabled}">
-                        <Label Text="Active Days (Unchecked = Everyday Fallback)" Style="{StaticResource AccentCaptionLabel}" />
-                        
-                        <!-- Day Selection Grid -->
-                        <Grid ColumnDefinitions="*,*,*,*,*,*,*" ColumnSpacing="{StaticResource MinimalSpacing}">
-                            <!-- Sun -->
-                            <VerticalStackLayout Grid.Column="0" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Sun" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsSundaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Mon -->
-                            <VerticalStackLayout Grid.Column="1" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Mon" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsMondaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Tue -->
-                            <VerticalStackLayout Grid.Column="2" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Tue" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsTuesdaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Wed -->
-                            <VerticalStackLayout Grid.Column="3" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Wed" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsWednesdaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Thu -->
-                            <VerticalStackLayout Grid.Column="4" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Thu" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsThursdaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Fri -->
-                            <VerticalStackLayout Grid.Column="5" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Fri" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsFridaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                            <!-- Sat -->
-                            <VerticalStackLayout Grid.Column="6" HorizontalOptions="Center" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Sat" Style="{StaticResource OverlineLabel}" HorizontalOptions="Center" />
-                                <CheckBox IsChecked="{Binding IsSaturdaySelected}" Color="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" HorizontalOptions="Center" />
-                            </VerticalStackLayout>
-                        </Grid>
-
-                        <!-- Time Window -->
-                        <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource SectionBottomMargin}">
+                        <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}">
                             <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                                <Label Text="Start Time" Style="{StaticResource InputLabel}" />
-                                <TimePicker Time="{Binding CurrentCollection.ScheduleStartTime}" 
-                                            TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
-                                            BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+                                <Label Text="Target Screen" Style="{StaticResource MaterialFieldLabel}" />
+                                <Border Style="{StaticResource MaterialField}">
+                                    <Picker ItemsSource="{Binding TargetScreens}"
+                                            SelectedItem="{Binding CurrentCollection.Target}"
+                                            Style="{StaticResource MaterialFieldPicker}" />
+                                </Border>
                             </VerticalStackLayout>
 
                             <VerticalStackLayout Grid.Column="1" Spacing="{StaticResource MinimalSpacing}">
-                                <Label Text="End Time" Style="{StaticResource InputLabel}" />
-                                <TimePicker Time="{Binding CurrentCollection.ScheduleEndTime}" 
-                                            TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
-                                            BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+                                <Label Text="Rotation Triggers" Style="{StaticResource MaterialFieldLabel}" />
+                                <Label Text="Enable one or more" Style="{StaticResource MaterialRowHint}" VerticalOptions="Center" />
                             </VerticalStackLayout>
                         </Grid>
+
+                        <!-- Trigger Toggles (Timer + Screen Wake can run simultaneously) -->
+                        <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
+                            <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                <Label Text="Rotate on Timer" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                                <Label Text="Change wallpaper on a fixed interval" Style="{StaticResource MaterialRowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding IsTimerEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                        </Grid>
+
+                        <!-- Timer Interval Input (Visible ONLY when Timer trigger is enabled) -->
+                        <VerticalStackLayout Spacing="{StaticResource MinimalSpacing}" IsVisible="{Binding IsTimerVisible}">
+                            <Label Text="Timer Interval (Minutes, min 1)" Style="{StaticResource MaterialFieldLabel}" />
+                            <Border Style="{StaticResource MaterialField}">
+                                <Entry Text="{Binding CurrentCollection.TimerIntervalMinutes}" Keyboard="Numeric"
+                                       Style="{StaticResource MaterialFieldEntry}" />
+                            </Border>
+                        </VerticalStackLayout>
+
+                        <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
+                            <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                <Label Text="Rotate on Screen Wake" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                                <Label Text="Change wallpaper when the screen turns off" Style="{StaticResource MaterialRowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding IsScreenAwakeEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
+                            <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                <Label Text="Rotate On Reveal" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                                <Label Text="Change wallpaper when it becomes visible (unlock + return home)" Style="{StaticResource MaterialRowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding IsOnRevealEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
+                            <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                <Label Text="Rotate On Hide" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                                <Label Text="Change wallpaper the moment it gets hidden (opening any app from home)" Style="{StaticResource MaterialRowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" IsToggled="{Binding IsOnHideEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                        </Grid>
                     </VerticalStackLayout>
-                </VerticalStackLayout>
-            </Border>
+                </Border>
 
-            <!-- Folder Sources (Local + Saved Cloud) -->
-            <Border Style="{StaticResource SectionBorder}">
-                <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
-                    <Label Text="Folder Sources" Style="{StaticResource SectionTitleLabel}" />
-
-                    <HorizontalStackLayout Spacing="{StaticResource CompactSpacing}">
-                        <Button Text="+ Local Folder" Clicked="OnAddLocalFolderClicked" Style="{StaticResource SecondaryButton}" />
-                        <Button Text="+ Saved Cloud Account" Command="{Binding AddSavedCloudAccountCommand}" 
-                                IsVisible="{Binding HasSavedCloudAccounts}" Style="{StaticResource PrimaryButton}" />
-                    </HorizontalStackLayout>
-
-                    <!-- Notice if no cloud accounts exist in Settings -->
-                    <Border Style="{StaticResource EmbeddedBorder}" Padding="{StaticResource ItemSpacing}" Margin="{StaticResource InstructionMargin}">
+                <!-- Time Window & Day Schedule -->
+                <Border Style="{StaticResource MaterialSection}">
+                    <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Grid ColumnDefinitions="*, Auto">
                             <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                                <Label Text="Cloud Storage" Style="{StaticResource BodyBoldLabel}" 
-                                       TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" />
-                                <Label Text="Configure cloud accounts (WebDAV/OAuth) in Settings to add cloud folders." Style="{StaticResource SmallCaptionLabel}" />
+                                <Label Text="Time &amp; Day Schedule" Style="{StaticResource MaterialRowTitle}" />
+                                <Label Text="Restrict rotation to specific times &amp; days" Style="{StaticResource MaterialRowHint}" />
                             </VerticalStackLayout>
-                            <Button Grid.Column="1" Text="Settings" Command="{Binding GoToSettingsCommand}" 
-                                    BackgroundColor="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" 
-                                    TextColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" 
-                                    FontSize="{StaticResource CaptionSmallFontSize}" HeightRequest="{StaticResource MicroButtonHeight}" Padding="{StaticResource ButtonPaddingXs}" CornerRadius="{StaticResource ButtonCornerRadiusXs}" VerticalOptions="Center" />
+                            <Switch Grid.Column="1" IsToggled="{Binding CurrentCollection.IsScheduleEnabled}"
+                                    Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                         </Grid>
-                    </Border>
 
-                    <!-- Selection Status Banner -->
-                    <Border Style="{StaticResource EmbeddedBorder}" 
-                           Stroke="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" 
-                           StrokeThickness="1"
-                           Padding="{StaticResource CardPaddingTight}" IsVisible="{Binding IsFolderStatusVisible}">
-                        <Label Text="{Binding FolderSelectionStatusMessage}" Style="{StaticResource StatusBannerLabel}" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" />
-                    </Border>
+                        <!-- Schedule Controls (Visible when schedule enabled) -->
+                        <VerticalStackLayout Spacing="{StaticResource ItemSpacing}" IsVisible="{Binding CurrentCollection.IsScheduleEnabled}">
+                            <Label Text="Active Days (Unchecked = Everyday Fallback)" Style="{StaticResource MaterialFieldLabel}" />
 
-                    <VerticalStackLayout BindableLayout.ItemsSource="{Binding FolderSources}" Margin="{StaticResource FolderListMargin}">
-                        <BindableLayout.ItemTemplate>
-                            <DataTemplate x:DataType="models:FolderSource">
-                                <Border Margin="{StaticResource CardMarginMicro}" Style="{StaticResource FolderItemBorder}">
-                                    <Grid ColumnDefinitions="*, Auto">
-                                        <VerticalStackLayout Grid.Column="0">
-                                            <HorizontalStackLayout Spacing="{StaticResource TightSpacing}">
-                                                <Label Text="✓" TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" FontAttributes="Bold" />
-                                                <Label Text="{Binding Name}" TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" FontAttributes="Bold" />
-                                            </HorizontalStackLayout>
-                                            <Label Text="{Binding PathOrUrl}" Style="{StaticResource CaptionLabel}" LineBreakMode="MiddleTruncation" />
-                                            <Label Text="{Binding Type, StringFormat='Storage: {0}'}" Style="{StaticResource SmallCaptionLabel}" 
-                                                   TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" />
-                                        </VerticalStackLayout>
-                                        <Button x:DataType="{x:Null}" Grid.Column="1" Text="X" 
-                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:CollectionDetailViewModel}}, Path=RemoveFolderCommand}" 
-                                                CommandParameter="{Binding .}" Style="{StaticResource DangerButton}" 
-                                                WidthRequest="{StaticResource SmallIconButtonSize}" HeightRequest="{StaticResource SmallIconButtonSize}" CornerRadius="{StaticResource IconButtonRadius}" />
-                                    </Grid>
+                            <!-- Weekday filter chips: 40dp targets instead of 20dp checkboxes -->
+                            <Grid ColumnDefinitions="*,*,*,*,*,*,*" ColumnSpacing="{StaticResource MinimalSpacing}">
+                                <Border Grid.Column="0" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Sunday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsSundaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="S" Style="{StaticResource DayChipLabel}" />
                                 </Border>
-                            </DataTemplate>
-                        </BindableLayout.ItemTemplate>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
-            </Border>
 
-            <!-- Smart Auto-Framing (per collection) -->
-            <Border Style="{StaticResource SectionBorder}" IsVisible="{Binding IsAutoFramingSupported}">
-                <Grid ColumnDefinitions="*, Auto">
-                    <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                        <Label Text="Smart Auto-Framing" Style="{StaticResource BodyBoldLabel}" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                        <Label Text="Finds the face and positions it for your screen when a wallpaper is applied. A per-image framing you set by hand still takes priority." 
-                               Style="{StaticResource SmallCaptionLabel}" />
+                                <Border Grid.Column="1" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Monday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsMondaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="M" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+
+                                <Border Grid.Column="2" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Tuesday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsTuesdaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="T" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+
+                                <Border Grid.Column="3" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Wednesday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsWednesdaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="W" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+
+                                <Border Grid.Column="4" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Thursday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsThursdaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="T" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+
+                                <Border Grid.Column="5" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Friday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsFridaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="F" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+
+                                <Border Grid.Column="6" Style="{StaticResource DayChip}" HorizontalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Saturday" />
+                                    </Border.GestureRecognizers>
+                                    <Border.Triggers>
+                                        <DataTrigger TargetType="Border" Binding="{Binding IsSaturdaySelected}" Value="True">
+                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                        </DataTrigger>
+                                    </Border.Triggers>
+                                    <Label Text="S" Style="{StaticResource DayChipLabel}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Time Window -->
+                            <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource SectionBottomMargin}">
+                                <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
+                                    <Label Text="Start Time" Style="{StaticResource MaterialFieldLabel}" />
+                                    <Border Style="{StaticResource MaterialField}">
+                                        <TimePicker Time="{Binding CurrentCollection.ScheduleStartTime}" VerticalOptions="Center" />
+                                    </Border>
+                                </VerticalStackLayout>
+
+                                <VerticalStackLayout Grid.Column="1" Spacing="{StaticResource MinimalSpacing}">
+                                    <Label Text="End Time" Style="{StaticResource MaterialFieldLabel}" />
+                                    <Border Style="{StaticResource MaterialField}">
+                                        <TimePicker Time="{Binding CurrentCollection.ScheduleEndTime}" VerticalOptions="Center" />
+                                    </Border>
+                                </VerticalStackLayout>
+                            </Grid>
+                        </VerticalStackLayout>
                     </VerticalStackLayout>
-                    <Switch Grid.Column="1" IsToggled="{Binding IsAutoFramingEnabled}" 
-                            Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                </Border>
+
+                <!-- Folder Sources (Local + Saved Cloud) -->
+                <Border Style="{StaticResource MaterialSection}">
+                    <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
+                        <Label Text="Folder Sources" Style="{StaticResource MaterialRowTitle}" />
+
+                        <HorizontalStackLayout Spacing="{StaticResource CompactSpacing}">
+                            <Button Text="+ Local Folder" Clicked="OnAddLocalFolderClicked"
+                                    Style="{StaticResource SecondaryAction}" HeightRequest="{StaticResource SmallButtonHeight}" />
+                            <Button Text="+ Saved Cloud Account" Command="{Binding AddSavedCloudAccountCommand}"
+                                    IsVisible="{Binding HasSavedCloudAccounts}"
+                                    Style="{StaticResource PrimaryAction}" HeightRequest="{StaticResource SmallButtonHeight}" />
+                        </HorizontalStackLayout>
+
+                        <!-- Notice if no cloud accounts exist in Settings -->
+                        <Border Style="{StaticResource StatusPill}" Padding="{StaticResource ItemSpacing}" Margin="{StaticResource InstructionMargin}">
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
+                                <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                    <Label Text="Cloud Storage" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                                    <Label Text="Configure cloud accounts (WebDAV/OAuth) in Settings to add cloud folders." Style="{StaticResource MaterialRowHint}" />
+                                </VerticalStackLayout>
+                                <Button Grid.Column="1" Text="Settings" Command="{Binding GoToSettingsCommand}"
+                                        Style="{StaticResource GhostAction}" VerticalOptions="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Selection Status Banner -->
+                        <Border Style="{StaticResource StatusPill}"
+                                Padding="{StaticResource CardPaddingTight}"
+                                IsVisible="{Binding IsFolderStatusVisible}">
+                            <Label Text="{Binding FolderSelectionStatusMessage}" Style="{StaticResource MaterialRowHint}" />
+                        </Border>
+
+                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding FolderSources}" Margin="{StaticResource FolderListMargin}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="models:FolderSource">
+                                    <Border Margin="{StaticResource CardMarginMicro}"
+                                            Style="{StaticResource StatusPill}"
+                                            Padding="{StaticResource CardPaddingTight}">
+                                        <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
+                                            <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                                                <HorizontalStackLayout Spacing="{StaticResource TightSpacing}">
+                                                    <Label Text="&#x2713;" TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" FontAttributes="Bold" />
+                                                    <Label Text="{Binding Name}" Style="{StaticResource MaterialValue}" FontAttributes="Bold"
+                                                           LineBreakMode="TailTruncation" MaxLines="1" />
+                                                </HorizontalStackLayout>
+                                                <Label Text="{Binding PathOrUrl}" Style="{StaticResource MaterialRowHint}" LineBreakMode="MiddleTruncation" />
+                                                <Label Text="{Binding Type, StringFormat='Storage: {0}'}" Style="{StaticResource MaterialRowHint}" />
+                                            </VerticalStackLayout>
+                                            <Button x:DataType="{x:Null}" Grid.Column="1" Text="&#x2715;"
+                                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:CollectionDetailViewModel}}, Path=RemoveFolderCommand}"
+                                                    CommandParameter="{Binding .}" Style="{StaticResource DangerButton}"
+                                                    WidthRequest="{StaticResource SmallIconButtonSize}" HeightRequest="{StaticResource SmallIconButtonSize}"
+                                                    CornerRadius="{StaticResource IconButtonRadius}" Padding="0" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Smart Auto-Framing (per collection) -->
+                <Border Style="{StaticResource MaterialSection}" IsVisible="{Binding IsAutoFramingSupported}">
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
+                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                            <Label Text="Smart Auto-Framing" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                            <Label Text="Finds the face and positions it for your screen when a wallpaper is applied. A per-image framing you set by hand still takes priority." Style="{StaticResource MaterialRowHint}" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding IsAutoFramingEnabled}"
+                                Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Prevent Recent Repeats (per collection) -->
+                <Border Style="{StaticResource MaterialSection}">
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
+                        <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
+                            <Label Text="Avoid Recent Repeats" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
+                            <Label Text="Passes over a picture shown in the last few rotations or the last hour. A small folder falls back to its oldest picture rather than skipping a rotation." Style="{StaticResource MaterialRowHint}" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding IsAvoidRecentRepeatsEnabled}"
+                                Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Framing & image adjustments -->
+                <Button Text="Adjust Picture Framing / Ratio" Command="{Binding EditFramingCommand}"
+                        Style="{StaticResource SecondaryAction}" />
+                <Button Text="Browse Pictures &amp; Per-Image Framing" Command="{Binding BrowsePicturesCommand}"
+                        Style="{StaticResource SecondaryAction}" />
+
+                <!-- Save & re-apply -->
+                <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource BottomActionMargin}">
+                    <Button Grid.Column="0" Text="Re-apply &amp; Refresh" Command="{Binding ReapplyNowCommand}"
+                            Style="{StaticResource SecondaryAction}" />
+                    <Button Grid.Column="1" Text="Save Collection" Command="{Binding SaveCommand}"
+                            Style="{StaticResource PrimaryAction}" />
                 </Grid>
-            </Border>
-
-            <!-- Prevent Recent Repeats (per collection) -->
-            <Border Style="{StaticResource SectionBorder}">
-                <Grid ColumnDefinitions="*, Auto">
-                    <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
-                        <Label Text="Avoid Recent Repeats" Style="{StaticResource BodyBoldLabel}" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                        <Label Text="Passes over a picture shown in the last few rotations or the last hour. A small folder falls back to its oldest picture rather than skipping a rotation." 
-                               Style="{StaticResource SmallCaptionLabel}" />
-                    </VerticalStackLayout>
-                    <Switch Grid.Column="1" IsToggled="{Binding IsAvoidRecentRepeatsEnabled}" 
-                            Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                </Grid>
-            </Border>
-
-            <!-- Framing & Image Adjustments -->
-            <Button Text="Adjust Picture Framing / Ratio" Command="{Binding EditFramingCommand}" Style="{StaticResource ActionButton}" HeightRequest="{StaticResource StandardButtonHeight}" />
-
-            <!-- Browse All Pictures (Per-Image Framing) -->
-            <Button Text="Browse Pictures &amp; Per-Image Framing" Command="{Binding BrowsePicturesCommand}" Style="{StaticResource PrimaryButton}" HeightRequest="{StaticResource StandardButtonHeight}" />
-
-            <!-- Action Buttons: Save & Re-apply Now -->
-            <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource BottomActionMargin}">
-                <Button Grid.Column="0" Text="Re-apply &amp; Refresh" Command="{Binding ReapplyNowCommand}" Style="{StaticResource ActionButton}" />
-                <Button Grid.Column="1" Text="Save Collection" Command="{Binding SaveCommand}" Style="{StaticResource SaveButton}" />
-            </Grid>
-        </VerticalStackLayout>
-    </ScrollView>
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
 </ContentPage>

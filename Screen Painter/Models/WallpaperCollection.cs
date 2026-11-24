@@ -144,4 +144,16 @@ public class WallpaperCollection : INotifyPropertyChanged
 
     [JsonIgnore]
     public bool ShowPlaceholder => !_isPreviewLoading && _previewImagePaths.Count == 0;
+
+    /// <summary>
+    /// Height of this collection's tile in the Browse bento grid, assigned by the view model from
+    /// its position so the grid can alternate tall and short rows. Presentation only.
+    /// </summary>
+    [JsonIgnore]
+    public double BentoTileHeight
+    {
+        get => _bentoTileHeight;
+        set { if (_bentoTileHeight != value) { _bentoTileHeight = value; OnPropertyChanged(); } }
+    }
+    private double _bentoTileHeight = 236;
 }

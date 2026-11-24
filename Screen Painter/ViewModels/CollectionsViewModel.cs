@@ -37,6 +37,13 @@ public class CollectionsViewModel : BaseViewModel
 
     public ObservableCollection<WallpaperCollection> Collections { get; } = new();
 
+    /// <summary>
+    /// Whether loading a collection should also resolve its collage preview. The Browse tab wants
+    /// it; the Rotation tab only shows scheduling state and clears this so the two tabs do not
+    /// repeat the same folder scan and thumbnail work.
+    /// </summary>
+    public bool LoadPreviewImages { get; set; } = true;
+
     public ICommand LoadCollectionsCommand { get; }
     public ICommand AddCollectionCommand { get; }
     public ICommand ToggleCollectionCommand { get; }
@@ -357,9 +364,11 @@ public class CollectionsViewModel : BaseViewModel
                 }
 
                 Collections.Clear();
-                foreach (var item in list)
+                for (int i = 0; i < list.Count; i++)
                 {
-                    item.IsPreviewLoading = true;
+                    var item = list[i];
+                    item.IsPreviewLoading = LoadPreviewImages;
+                    item.BentoTileHeight = BentoRhythm.ForIndex(i);
                     Collections.Add(item);
                 }
 
@@ -373,6 +382,9 @@ public class CollectionsViewModel : BaseViewModel
 
                 _ = Task.Run(async () =>
                 {
+                    if (!LoadPreviewImages)
+                        return;
+
                     var tasks = list.Select(async collection =>
                     {
                         try

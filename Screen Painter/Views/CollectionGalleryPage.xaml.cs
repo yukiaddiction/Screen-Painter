@@ -1,4 +1,4 @@
-using System.Linq;
+using System;
 using Microsoft.Maui.Controls;
 using Screen_Painter.ViewModels;
 
@@ -49,6 +49,18 @@ public partial class CollectionGalleryPage : ContentPage
         _viewModel.OnScrolled(e.FirstVisibleItemIndex, e.LastVisibleItemIndex);
     }
 
+    private async void OnBackClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            await Shell.Current.GoToAsync("..");
+        }
+        catch (System.Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Gallery Back Error]: {ex}");
+        }
+    }
+
     private async void OnImageSelected(object sender, SelectionChangedEventArgs e)
     {
         try
@@ -57,11 +69,12 @@ public partial class CollectionGalleryPage : ContentPage
                 return;
 
             GalleryView.SelectedItem = null;
-            await _viewModel.EditImageAsync(item);
+            await _viewModel.OpenViewerAsync(item);
         }
         catch (System.Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[Gallery ImageSelected Error]: {ex}");
+            System.Diagnostics.Debug.WriteLine($"[Gallery Selection Error]: {ex}");
+            await ShellHelper.DisplayAlert("Cannot Open Preview", ex.Message, "OK");
         }
     }
 }

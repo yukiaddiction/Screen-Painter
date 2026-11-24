@@ -1,5 +1,6 @@
 using System;
 using Microsoft.Maui.Controls;
+using Screen_Painter.Models;
 using Screen_Painter.Services;
 using Screen_Painter.ViewModels;
 
@@ -8,7 +9,6 @@ namespace Screen_Painter.Views;
 public partial class CollectionsPage : ContentPage
 {
     private readonly CollectionsViewModel _viewModel;
-    private bool _isInitialLoading = false;
     private static bool _startupUpdateCheckDone;
 
     public CollectionsPage(CollectionsViewModel viewModel)
@@ -22,12 +22,11 @@ public partial class CollectionsPage : ContentPage
         base.OnAppearing();
         try
         {
-            _isInitialLoading = true;
             await _viewModel.LoadCollectionsAsync();
         }
-        finally
+        catch (Exception ex)
         {
-            _isInitialLoading = false;
+            System.Diagnostics.Debug.WriteLine($"[Browse OnAppearing Error]: {ex}");
         }
 
         if (!_startupUpdateCheckDone)
@@ -75,40 +74,23 @@ public partial class CollectionsPage : ContentPage
         _viewModel.CancelPreviewLoading();
     }
 
-    private async void OnSwitchToggled(object sender, ToggledEventArgs e)
+    /// <summary>
+    /// Tapping a tile opens its pictures. Everything else a collection can do (enable, apply now,
+    /// delete, configure) now lives in the Rotate tab, which is what keeps these cards to a
+    /// picture and a name.
+    /// </summary>
+    private void OnTileTapped(object sender, TappedEventArgs e)
     {
-        if (_isInitialLoading) return;
         try
         {
-            if (sender is Switch switchControl && switchControl.BindingContext is Models.WallpaperCollection collection)
+            if (e.Parameter is WallpaperCollection collection)
             {
-                if (collection.IsEnabled != e.Value)
-                {
-                    await _viewModel.ToggleCollectionAsync(collection, e.Value);
-                }
+                _viewModel.OpenGalleryCommand.Execute(collection);
             }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[CollectionsPage Toggle Error]: {ex}");
-        }
-    }
-
-    private async void OnEditClicked(object sender, EventArgs e)
-    {
-        try
-        {
-            if (sender is Button button && button.CommandParameter is string collectionId)
-            {
-                if (Shell.Current != null)
-                {
-                    await Shell.Current.GoToAsync($"CollectionDetailPage?id={collectionId}");
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[CollectionsPage Edit Error]: {ex}");
+            System.Diagnostics.Debug.WriteLine($"[Browse Tile Error]: {ex}");
         }
     }
 }

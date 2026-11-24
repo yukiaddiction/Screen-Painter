@@ -59,4 +59,17 @@
     <Color x:Key="DarkPrimaryText">#D8E5E2</Color>
     <Color x:Key="DarkSecondaryText">#688681</Color>
     <Color x:Key="DarkAccent">#486863</Color>
+
+    <!-- Browse canvas & floating chrome -->
+    <!-- These are painted over photographs, so they carry their own alpha instead of -->
+    <!-- following the theme: a dark scrim and white text stay legible on any picture, -->
+    <!-- and an always-dark gallery canvas is the intended look in both themes. -->
+    <Color x:Key="CanvasScrimTop">#00000000</Color>
+    <Color x:Key="CanvasScrimBottom">#D900100E</Color>
+    <Color x:Key="CanvasTopScrim">#8C00100E</Color>
+    <Color x:Key="CanvasChipFill">#66000000</Color>
+    <Color x:Key="GlassFill">#38000000</Color>
+    <Color x:Key="GlassStroke">#40FFFFFF</Color>
+    <Color x:Key="GlassText">#F2FFFFFF</Color>
+    <Color x:Key="GlassTextMuted">#A6FFFFFF</Color>
 </ResourceDictionary>

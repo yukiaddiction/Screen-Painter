@@ -91,6 +91,7 @@ public static class MauiProgram
         builder.Services.AddTransient<SettingsViewModel>();
         builder.Services.AddTransient<CloudFolderPickerViewModel>();
         builder.Services.AddTransient<LogViewerViewModel>();
+        builder.Services.AddTransient<ImageViewerViewModel>();
 
         // Register Views
         builder.Services.AddTransient<CollectionsPage>();
@@ -100,6 +101,8 @@ public static class MauiProgram
         builder.Services.AddTransient<SettingsPage>();
         builder.Services.AddTransient<CloudFolderPickerPage>();
         builder.Services.AddTransient<LogViewerPage>();
+        builder.Services.AddTransient<RotationPage>();
+        builder.Services.AddTransient<ImageViewerPage>();
 
         builder.Services.AddLogging(logging =>
         {

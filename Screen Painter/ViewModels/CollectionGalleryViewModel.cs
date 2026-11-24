@@ -48,6 +48,17 @@ public class GalleryImageItem : INotifyPropertyChanged
         set { if (_hasOverride != value) { _hasOverride = value; OnPropertyChanged(); } }
     }
     private bool _hasOverride;
+
+    /// <summary>
+    /// Height of this picture's tile in the Gallery bento grid, assigned from its position so the
+    /// grid can alternate tall and short rows. Presentation only.
+    /// </summary>
+    public double BentoTileHeight
+    {
+        get => _bentoTileHeight;
+        set { if (_bentoTileHeight != value) { _bentoTileHeight = value; OnPropertyChanged(); } }
+    }
+    private double _bentoTileHeight = 196;
 }
 
 public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
@@ -287,6 +298,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 {
                     Images.Add(item);
                 }
+                ApplyBentoRhythm();
                 HasMore = _enumerator.HasMore;
                 UpdateStatusText();
             });
@@ -493,6 +505,43 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         StatusText = HasMore
             ? $"{Images.Count} pictures loaded — scroll for more"
             : $"{Images.Count} pictures";
+    }
+
+    /// <summary>
+    /// Assigns the staggered tile heights for the bento grid. Pictures are only ever appended, so
+    /// an existing tile keeps the height its position already earned.
+    /// </summary>
+    private void ApplyBentoRhythm()
+    {
+        for (int i = 0; i < Images.Count; i++)
+        {
+            Images[i].BentoTileHeight = BentoRhythm.ForIndex(i);
+        }
+    }
+
+    /// <summary>
+    /// Opens the full-screen preview on <paramref name="item"/>.
+    /// </summary>
+    /// <remarks>
+    /// The loaded pictures are handed over by reference rather than by id, so swiping in the
+    /// preview browses exactly what the user was already scrolling: no second folder scan and no
+    /// second pagination.
+    /// </remarks>
+    public async Task OpenViewerAsync(GalleryImageItem? item)
+    {
+        if (item == null || string.IsNullOrEmpty(_collectionId))
+            return;
+
+        int index = Images.IndexOf(item);
+        if (index < 0)
+            return;
+
+        await ShellHelper.GoToAsync(nameof(Views.ImageViewerPage), new Dictionary<string, object>
+        {
+            ["items"] = Images,
+            ["index"] = index,
+            ["collectionId"] = _collectionId
+        });
     }
 
     public async Task EditImageAsync(GalleryImageItem? item)

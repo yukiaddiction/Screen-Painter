@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<?xaml-comp compile="true" ?>
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+
+    <!--
+      Components.xaml — the shared component set for the tabbed redesign.
+
+      Two idioms live here and nowhere else:
+        · Canvas components (Bento*, Canvas*, Glass*, Clock*) are painted over photographs,
+          so they are deliberately theme-independent: a white label on a photo is legible in
+          both themes, and switching the gallery to a light surface would break it.
+        · Material components (Material*, DayChip, *Action) are the Flat 2.0 controls used by
+          the Rotate and Settings tabs, and follow the app theme like every other control.
+      Both draw from the same palette (Colors.xaml) and the same radius/spacing scale
+      (Layouts.xaml), which is what keeps the three stacks looking like one app.
+    -->
+
+    <!-- ============================================================
+         BENTO CARDS (Browse + Gallery canvas)
+         ============================================================ -->
+
+    <Style x:Key="BentoCard" TargetType="Border">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="StrokeThickness" Value="0" />
+        <Setter Property="BackgroundColor" Value="{StaticResource DarkCardBg}" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="{StaticResource BentoTileCornerRadius}" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Bottom scrim: keeps the minimal metadata legible over any photograph -->
+    <Style x:Key="BentoScrim" TargetType="BoxView">
+        <Setter Property="InputTransparent" Value="True" />
+        <Setter Property="VerticalOptions" Value="End" />
+        <Setter Property="HeightRequest" Value="88" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Offset="0.0" Color="{StaticResource CanvasScrimTop}" />
+                    <GradientStop Offset="1.0" Color="{StaticResource CanvasScrimBottom}" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Top scrim: keeps the lock-screen clock legible over a bright picture -->
+    <Style x:Key="TopScrim" TargetType="BoxView">
+        <Setter Property="InputTransparent" Value="True" />
+        <Setter Property="VerticalOptions" Value="Start" />
+        <Setter Property="HeightRequest" Value="260" />
+        <Setter Property="Background">
+            <Setter.Value>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Offset="0.0" Color="{StaticResource CanvasTopScrim}" />
+                    <GradientStop Offset="1.0" Color="{StaticResource CanvasScrimTop}" />
+                </LinearGradientBrush>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="BentoMeta" TargetType="Label">        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="TextColor" Value="{StaticResource GlassText}" />
+        <Setter Property="LineBreakMode" Value="TailTruncation" />
+        <Setter Property="MaxLines" Value="1" />
+    </Style>
+
+    <Style x:Key="BentoMetaSub" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource GlassTextMuted}" />
+        <Setter Property="LineBreakMode" Value="TailTruncation" />
+        <Setter Property="MaxLines" Value="1" />
+    </Style>
+
+    <!-- Small translucent badge floated on a photo (override dot, folder count) -->
+    <Style x:Key="CanvasBadge" TargetType="Border">
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="BackgroundColor" Value="{StaticResource CanvasChipFill}" />
+        <Setter Property="StrokeThickness" Value="0" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="9" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="CanvasBadgeText" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource GlassText}" />
+    </Style>
+
+    <!-- ============================================================
+         CANVAS CHROME (headers, icon buttons)
+         ============================================================ -->
+
+    <Style x:Key="CanvasHeaderTitle" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource PageTitleFontSize}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="TextColor" Value="{StaticResource DarkPrimaryText}" />
+    </Style>
+
+    <Style x:Key="CanvasHeaderSub" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource DarkSecondaryText}" />
+    </Style>
+
+    <!-- Square transparent icon button living on the canvas -->
+    <Style x:Key="CanvasIconButton" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="TextColor" Value="{StaticResource DarkPrimaryText}" />
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="BorderWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="20" />
+        <Setter Property="WidthRequest" Value="{StaticResource RoundIconButtonSize}" />
+        <Setter Property="HeightRequest" Value="{StaticResource RoundIconButtonSize}" />
+    </Style>
+
+    <!-- Accent circular call-to-action (Add collection) -->
+    <Style x:Key="CanvasFab" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="{StaticResource DarkAccent}" />
+        <Setter Property="TextColor" Value="{StaticResource DarkPrimaryText}" />
+        <Setter Property="FontSize" Value="22" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="BorderWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="22" />
+        <Setter Property="WidthRequest" Value="44" />
+        <Setter Property="HeightRequest" Value="44" />
+    </Style>
+
+    <!-- ============================================================
+         GLASS DOCK (Full-Screen Preview)
+         MAUI has no backdrop blur, so "glass" is composed: a low-alpha
+         white fill, a hairline light stroke, and a soft drop shadow.
+         ============================================================ -->
+
+    <Style x:Key="GlassDock" TargetType="Border">
+        <Setter Property="BackgroundColor" Value="{StaticResource GlassFill}" />
+        <Setter Property="Stroke" Value="{StaticResource GlassStroke}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="{StaticResource GlassDockCornerRadius}" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Shadow">
+            <Setter.Value>
+                <Shadow Brush="Black" Offset="0,8" Radius="24" Opacity="0.45" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="GlassAction" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="TextColor" Value="{StaticResource GlassText}" />
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="BorderWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="24" />
+        <Setter Property="WidthRequest" Value="{StaticResource GlassActionSize}" />
+        <Setter Property="HeightRequest" Value="{StaticResource GlassActionSize}" />
+    </Style>
+
+    <Style x:Key="ClockTime" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource ClockTimeFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource GlassText}" />
+        <Setter Property="HorizontalTextAlignment" Value="Center" />
+        <Setter Property="Shadow">
+            <Setter.Value>
+                <Shadow Brush="Black" Offset="0,2" Radius="12" Opacity="0.55" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="ClockDate" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource ClockDateFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource GlassTextMuted}" />
+        <Setter Property="HorizontalTextAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="GlassChromeLabel" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="TextColor" Value="{StaticResource GlassText}" />
+    </Style>
+
+    <!-- ============================================================
+         MATERIAL / FLAT 2.0 (Rotate + Settings)
+         Flat surfaces: a single hairline border carries the edge, and
+         no drop shadows are used anywhere in these stacks.
+         ============================================================ -->
+
+    <Style x:Key="MaterialSection" TargetType="Border">
+        <Setter Property="Padding" Value="{StaticResource CardPadding}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}" />
+        <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="{StaticResource CardCornerRadius}" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Outlined field container: the border draws the field, the Entry stays bare -->
+    <Style x:Key="MaterialField" TargetType="Border">
+        <Setter Property="Padding" Value="14,0" />
+        <Setter Property="HeightRequest" Value="{StaticResource MaterialFieldHeight}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="{StaticResource MaterialFieldCornerRadius}" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="MaterialFieldEntry" TargetType="Entry">
+        <Setter Property="FontSize" Value="{StaticResource SectionSubtitleFontSize}" />
+        <Setter Property="VerticalOptions" Value="Center" />
+    </Style>
+
+    <Style x:Key="MaterialFieldPicker" TargetType="Picker">
+        <Setter Property="FontSize" Value="{StaticResource SectionSubtitleFontSize}" />
+        <Setter Property="VerticalOptions" Value="Center" />
+    </Style>
+
+    <Style x:Key="MaterialFieldLabel" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+    </Style>
+
+    <Style x:Key="MaterialRowTitle" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource BodyFontSize}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+    </Style>
+
+    <Style x:Key="MaterialRowHint" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+    </Style>
+
+    <Style x:Key="MaterialValue" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+    </Style>
+
+    <!-- Weekday filter chip: 40dp round target, accent when selected -->
+    <Style x:Key="DayChip" TargetType="Border">
+        <Setter Property="WidthRequest" Value="40" />
+        <Setter Property="HeightRequest" Value="40" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="20" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="DayChipLabel" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="HorizontalOptions" Value="Center" />
+        <Setter Property="VerticalOptions" Value="Center" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+    </Style>
+
+    <!-- ============================================================
+         ACTIONS
+         ============================================================ -->
+
+    <Style x:Key="PrimaryAction" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadius}" />
+        <Setter Property="HeightRequest" Value="{StaticResource StandardButtonHeight}" />
+        <Setter Property="Padding" Value="{StaticResource ButtonPaddingMd}" />
+    </Style>
+
+    <Style x:Key="SecondaryAction" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
+        <Setter Property="BorderWidth" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadius}" />
+        <Setter Property="HeightRequest" Value="{StaticResource StandardButtonHeight}" />
+        <Setter Property="Padding" Value="{StaticResource ButtonPaddingMd}" />
+    </Style>
+
+    <Style x:Key="GhostAction" TargetType="Button">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkAccent}}" />
+        <Setter Property="BorderWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadius}" />
+        <Setter Property="HeightRequest" Value="{StaticResource SmallButtonHeight}" />
+        <Setter Property="Padding" Value="{StaticResource ButtonPaddingSm}" />
+    </Style>
+
+    <Style x:Key="MaterialHeaderTitle" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource PageTitleFontSize}" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+    </Style>
+
+    <Style x:Key="MaterialHeaderSub" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+    </Style>
+
+    <!-- Info pill used on rotation rows (target / schedule / next run) -->
+    <Style x:Key="StatusPill" TargetType="Border">
+        <Setter Property="Padding" Value="{StaticResource PillPaddingCompact}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
+        <Setter Property="StrokeThickness" Value="0" />
+        <Setter Property="StrokeShape">
+            <Setter.Value>
+                <RoundRectangle CornerRadius="{StaticResource FrameButtonCornerRadiusXs}" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="StatusPillText" TargetType="Label">
+        <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+    </Style>
+
+</ResourceDictionary>

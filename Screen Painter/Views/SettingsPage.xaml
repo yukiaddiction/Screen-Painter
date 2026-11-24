@@ -6,118 +6,121 @@
              x:Class="Screen_Painter.Views.SettingsPage"
              x:DataType="vm:SettingsViewModel"
              Title="Settings"
+             Shell.NavBarIsVisible="False"
              BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
 
     <Grid RowDefinitions="Auto, *">
-        <!-- Settings Header Banner -->
-        <Border Grid.Row="0" Style="{StaticResource BannerBorder}">
-            <StackLayout Spacing="{StaticResource TightSpacing}">
-                <Label Text="Cloud Accounts &amp; Settings" Style="{StaticResource PageTitleLabel}" />
-                <Label Text="Manage live wallpaper rotators and cloud credentials" Style="{StaticResource SubtitleLabel}" />
-            </StackLayout>
-        </Border>
 
-        <!-- Cloud Accounts List -->
-        <ScrollView Grid.Row="1" Padding="{StaticResource PageMargin}">
-            <VerticalStackLayout Spacing="{StaticResource SectionSpacing}">
+        <!-- Page header: the same frame as the other two tab roots -->
+        <VerticalStackLayout Grid.Row="0" Padding="24,22,24,10" Spacing="2">
+            <Label Text="Settings" Style="{StaticResource MaterialHeaderTitle}" />
+            <Label Text="Accounts, stability and updates" Style="{StaticResource MaterialHeaderSub}" />
+        </VerticalStackLayout>
+
+        <ScrollView Grid.Row="1" Padding="20,4,20,24">
+            <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
+
                 <!-- Theme Switcher Card -->
-                <Border Style="{StaticResource SectionBorder}">
+                <Border Style="{StaticResource MaterialSection}">
                     <Grid ColumnDefinitions="*, Auto">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                            <Label Text="App Theme Mode" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Switch between light and dark UI color schemes" Style="{StaticResource CaptionLabel}" />
+                            <Label Text="App Theme Mode" Style="{StaticResource MaterialRowTitle}" />
+                            <Label Text="Switch between light and dark UI color schemes" Style="{StaticResource MaterialRowHint}" />
                         </VerticalStackLayout>
                         <HorizontalStackLayout Grid.Column="1" Spacing="{StaticResource CompactSpacing}" VerticalOptions="Center">
-                            <Label Text="Light" VerticalOptions="Center" 
+                            <Label Text="Light" VerticalOptions="Center" Style="{StaticResource MaterialValue}"
                                    TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkSecondaryText}}" />
                             <Switch IsToggled="{Binding IsDarkMode}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
-                            <Label Text="Dark" VerticalOptions="Center" 
+                            <Label Text="Dark" VerticalOptions="Center" Style="{StaticResource MaterialValue}"
                                    TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkPrimaryText}}" />
                         </HorizontalStackLayout>
                     </Grid>
                 </Border>
 
                 <!-- Battery Optimization Settings Card -->
-                <Border Style="{StaticResource SectionBorder}">
-                    <Grid ColumnDefinitions="*, Auto">
+                <Border Style="{StaticResource MaterialSection}">
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                            <Label Text="Background Stability" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="Exclude app from battery optimizations to prevent the rotator service from stopping in the background." Style="{StaticResource CaptionLabel}" />
+                            <Label Text="Background Stability" Style="{StaticResource MaterialRowTitle}" />
+                            <Label Text="Exclude app from battery optimizations to prevent the rotator service from stopping in the background." Style="{StaticResource MaterialRowHint}" />
                             <HorizontalStackLayout Spacing="{StaticResource TightSpacing}" Margin="{StaticResource InstructionMargin}">
-                                <Label Text="Status: " Style="{StaticResource CaptionLabel}" FontAttributes="Bold" />
-                                <Label Text="{Binding BatteryStatusText}" Style="{StaticResource CaptionLabel}" FontAttributes="Bold" TextColor="{Binding BatteryStatusColor}" />
+                                <Label Text="Status: " Style="{StaticResource MaterialRowHint}" FontAttributes="Bold" />
+                                <Label Text="{Binding BatteryStatusText}" Style="{StaticResource MaterialRowHint}" FontAttributes="Bold" TextColor="{Binding BatteryStatusColor}" />
                             </HorizontalStackLayout>
                         </VerticalStackLayout>
-                        <Button Grid.Column="1" Text="Configure" Command="{Binding RequestBatteryExemptionCommand}" Style="{StaticResource PrimaryButton}" VerticalOptions="Center" />
+                        <Button Grid.Column="1" Text="Configure" Command="{Binding RequestBatteryExemptionCommand}"
+                                Style="{StaticResource SecondaryAction}" VerticalOptions="Center" />
                     </Grid>
                 </Border>
 
                 <!-- Application Logs Card -->
-                <Border Style="{StaticResource SectionBorder}">
-                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="12">
+                <Border Style="{StaticResource MaterialSection}">
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                            <Label Text="Application Logs" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Label Text="{Binding LogSummary}" Style="{StaticResource CaptionLabel}" />
+                            <Label Text="Application Logs" Style="{StaticResource MaterialRowTitle}" />
+                            <Label Text="{Binding LogSummary}" Style="{StaticResource MaterialRowHint}" />
                         </VerticalStackLayout>
                         <VerticalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Center">
                             <Button Text="View Logs" Command="{Binding ViewLogsCommand}"
-                                    Style="{StaticResource InlinePrimaryButton}" WidthRequest="100" />
+                                    Style="{StaticResource SecondaryAction}" WidthRequest="104" HeightRequest="{StaticResource SmallButtonHeight}" />
                             <Button Text="Copy Logs" Command="{Binding CopyLogsCommand}"
-                                    Style="{StaticResource InlinePrimaryButton}" WidthRequest="100" />
+                                    Style="{StaticResource SecondaryAction}" WidthRequest="104" HeightRequest="{StaticResource SmallButtonHeight}" />
                         </VerticalStackLayout>
                     </Grid>
                 </Border>
 
-                <!-- Action Buttons -->
+                <!-- Cloud account actions -->
                 <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}">
-                    <Button Grid.Column="0" Text="+ WebDAV Account" Command="{Binding AddWebDavAccountCommand}" Style="{StaticResource ActionButton}" CornerRadius="{StaticResource ButtonCornerRadius}" HeightRequest="{StaticResource StandardButtonHeight}" />
-                    <Button Grid.Column="1" Text="+ OAuth Account" Command="{Binding AddOAuthAccountCommand}" 
-                            Style="{StaticResource SecondaryButton}" FontAttributes="Bold" HeightRequest="{StaticResource StandardButtonHeight}" 
-                            CornerRadius="{StaticResource ButtonCornerRadius}" />
+                    <Button Grid.Column="0" Text="+ WebDAV Account" Command="{Binding AddWebDavAccountCommand}"
+                            Style="{StaticResource PrimaryAction}" FontSize="{StaticResource BodySmallFontSize}" />
+                    <Button Grid.Column="1" Text="+ OAuth Account" Command="{Binding AddOAuthAccountCommand}"
+                            Style="{StaticResource SecondaryAction}" FontSize="{StaticResource BodySmallFontSize}" />
                 </Grid>
 
                 <CollectionView ItemsSource="{Binding CloudAccounts}">
                     <CollectionView.EmptyView>
-                        <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="{StaticResource ItemSpacing}" Margin="{StaticResource EmptyStateMargin}">
-                            <Label Text="No Permanent Cloud Accounts Saved" Style="{StaticResource SectionSubtitleLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" HorizontalOptions="Center" />
-                            <Label Text="Add WebDAV or OAuth credentials to use cloud folders across collections." Style="{StaticResource BodySmallLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" 
+                        <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center"
+                                             Spacing="{StaticResource TightSpacing}" Margin="{StaticResource EmptyStateMargin}">
+                            <Label Text="No Permanent Cloud Accounts Saved" Style="{StaticResource MaterialRowTitle}"
+                                   HorizontalOptions="Center" />
+                            <Label Text="Add WebDAV or OAuth credentials to use cloud folders across collections."
+                                   Style="{StaticResource MaterialRowHint}"
                                    HorizontalOptions="Center" HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
                     </CollectionView.EmptyView>
                     <CollectionView.ItemTemplate>
                         <DataTemplate x:DataType="models:CloudAccount">
-                            <Border Margin="{StaticResource CardMarginTight}" Style="{StaticResource CardBorder}" Padding="{StaticResource CardPaddingCompact}" StrokeShape="RoundRectangle 12">
-                                <Grid ColumnDefinitions="*, Auto">
+                            <Border Style="{StaticResource MaterialSection}" Margin="0,0,0,10" Padding="{StaticResource CardPaddingCompact}">
+                                <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                                     <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
-                                        <Label Text="{Binding Name}" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                                        <Label Text="{Binding ServerUrl}" Style="{StaticResource CaptionLabel}" LineBreakMode="MiddleTruncation" />
+                                        <Label Text="{Binding Name}" Style="{StaticResource MaterialRowTitle}"
+                                               LineBreakMode="TailTruncation" MaxLines="1" />
+                                        <Label Text="{Binding ServerUrl}" Style="{StaticResource MaterialRowHint}"
+                                               LineBreakMode="MiddleTruncation" />
                                         <HorizontalStackLayout Spacing="{StaticResource CompactSpacing}" Margin="{StaticResource MicroSpacing}">
-                                            <Border Style="{StaticResource EncryptedPillBorder}">
-                                                <Label Text="{Binding Type, StringFormat='Type: {0}'}" Style="{StaticResource SmallCaptionLabel}" />
+                                            <Border Style="{StaticResource StatusPill}">
+                                                <Label Text="{Binding Type, StringFormat='Type: {0}'}" Style="{StaticResource StatusPillText}" />
                                             </Border>
-                                            <Border Style="{StaticResource EncryptedPillBorder}">
-                                                <Label Text="AES Encrypted" Style="{StaticResource SmallCaptionLabel}" 
+                                            <Border Style="{StaticResource StatusPill}">
+                                                <Label Text="AES Encrypted" Style="{StaticResource StatusPillText}"
                                                        TextColor="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkSecondaryText}}" />
                                             </Border>
                                         </HorizontalStackLayout>
                                     </VerticalStackLayout>
 
                                     <HorizontalStackLayout Grid.Column="1" Spacing="{StaticResource CompactSpacing}" VerticalOptions="Center">
-                                        <Button x:DataType="{x:Null}" Text="Edit" 
-                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=EditAccountCommand}" 
-                                                CommandParameter="{Binding .}" Style="{StaticResource SecondaryButton}" HeightRequest="{StaticResource SmallButtonHeight}" />
-                                        <Button x:DataType="{x:Null}" Text="Test" 
-                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=TestWebDavAccountCommand}" 
-                                                CommandParameter="{Binding .}" Style="{StaticResource InlinePrimaryButton}" />
-                                        <Button x:DataType="{x:Null}" Text="Delete" 
-                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=DeleteAccountCommand}" 
-                                                CommandParameter="{Binding .}" Style="{StaticResource DangerButton}" HeightRequest="{StaticResource SmallButtonHeight}" />
+                                        <Button x:DataType="{x:Null}" Text="Edit"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=EditAccountCommand}"
+                                                CommandParameter="{Binding .}" Style="{StaticResource SecondaryAction}"
+                                                HeightRequest="{StaticResource SmallButtonHeight}" WidthRequest="66" FontSize="{StaticResource CaptionFontSize}" />
+                                        <Button x:DataType="{x:Null}" Text="Test"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=TestWebDavAccountCommand}"
+                                                CommandParameter="{Binding .}" Style="{StaticResource GhostAction}"
+                                                WidthRequest="60" />
+                                        <Button x:DataType="{x:Null}" Text="Delete"
+                                                Command="{Binding Source={RelativeSource AncestorType={x:Type vm:SettingsViewModel}}, Path=DeleteAccountCommand}"
+                                                CommandParameter="{Binding .}" Style="{StaticResource DangerButton}"
+                                                HeightRequest="{StaticResource SmallButtonHeight}" WidthRequest="70" />
                                     </HorizontalStackLayout>
                                 </Grid>
                             </Border>
@@ -126,71 +129,59 @@
                 </CollectionView>
 
                 <!-- Smart Auto-Framing Card -->
-                <Border Style="{StaticResource SectionBorder}" IsVisible="{Binding IsAutoFramingSupported}">
+                <Border Style="{StaticResource MaterialSection}" IsVisible="{Binding IsAutoFramingSupported}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
-                        <Label Text="Smart Auto-Framing" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                        <Label Text="Analyses each wallpaper on this device to find the face, then positions it for your actual screen. Runs fully offline — no image ever leaves your phone." 
-                               Style="{StaticResource CaptionLabel}" />
+                        <Label Text="Smart Auto-Framing" Style="{StaticResource MaterialRowTitle}" />
+                        <Label Text="Analyses each wallpaper on this device to find the face, then positions it for your actual screen. Runs fully offline — no image ever leaves your phone."
+                               Style="{StaticResource MaterialRowHint}" />
 
-                        <!-- Default for newly created collections -->
                         <Grid ColumnDefinitions="*, Auto">
                             <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
                                 <Label Text="Enable by default for new collections" VerticalOptions="Center"
-                                       Style="{StaticResource BodySmallLabel}" 
-                                       TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                                <Label Text="Each collection has its own switch; this only sets the starting value." 
-                                       Style="{StaticResource SmallCaptionLabel}" />
+                                       Style="{StaticResource MaterialValue}" />
+                                <Label Text="Each collection has its own switch; this only sets the starting value."
+                                       Style="{StaticResource MaterialRowHint}" />
                             </VerticalStackLayout>
-                            <Switch Grid.Column="1" IsToggled="{Binding IsAutoFramingEnabledByDefault}" 
+                            <Switch Grid.Column="1" IsToggled="{Binding IsAutoFramingEnabledByDefault}"
                                     Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                         </Grid>
 
-                        <!-- What has been remembered so far -->
-                        <Label Text="{Binding AutoFramingCacheSummary}" Style="{StaticResource CaptionLabel}" FontAttributes="Italic" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+                        <Label Text="{Binding AutoFramingCacheSummary}" Style="{StaticResource MaterialRowHint}" FontAttributes="Italic" />
 
-                        <Button Text="Clear Analysis History" 
+                        <Button Text="Clear Analysis History"
                                 Command="{Binding ClearAutoFramingCacheCommand}"
-                                Style="{StaticResource SecondaryButton}" 
-                                HeightRequest="{StaticResource SmallButtonHeight}" 
+                                Style="{StaticResource SecondaryAction}"
+                                HeightRequest="{StaticResource SmallButtonHeight}"
                                 HorizontalOptions="Start" />
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- About &amp; Updates Card -->
-                <Border Style="{StaticResource SectionBorder}">
+                <!-- About & Updates Card -->
+                <Border Style="{StaticResource MaterialSection}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
-                        <Label Text="About Screen Painter" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                               TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+                        <Label Text="About Screen Painter" Style="{StaticResource MaterialRowTitle}" />
                         <HorizontalStackLayout Spacing="{StaticResource CompactSpacing}">
-                            <Label Text="{Binding AppVersionText}" Style="{StaticResource BodySmallLabel}" />
-                            <Label Text=" • " Style="{StaticResource BodySmallLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
-                            <Label Text="Open-Source Wallpaper Rotator" Style="{StaticResource BodySmallLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+                            <Label Text="{Binding AppVersionText}" Style="{StaticResource MaterialRowHint}" />
+                            <Label Text=" • " Style="{StaticResource MaterialRowHint}" />
+                            <Label Text="Open-Source Wallpaper Rotator" Style="{StaticResource MaterialRowHint}" />
                         </HorizontalStackLayout>
 
-                        <!-- Auto-Update Check Toggle -->
                         <Grid ColumnDefinitions="*, Auto">
                             <Label Grid.Column="0" Text="Auto-check for updates on startup" VerticalOptions="Center"
-                                   Style="{StaticResource BodySmallLabel}" 
-                                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                            <Switch Grid.Column="1" IsToggled="{Binding IsAutoUpdateCheckEnabled}" 
+                                   Style="{StaticResource MaterialValue}" />
+                            <Switch Grid.Column="1" IsToggled="{Binding IsAutoUpdateCheckEnabled}"
                                     Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                         </Grid>
 
-                        <!-- Update Status + Manual Check -->
-                        <Label Text="{Binding UpdateStatusText}" Style="{StaticResource CaptionLabel}" FontAttributes="Italic" 
+                        <Label Text="{Binding UpdateStatusText}" Style="{StaticResource MaterialRowHint}" FontAttributes="Italic"
                                TextColor="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
                         <HorizontalStackLayout Spacing="{StaticResource ItemSpacing}">
-                            <Button Text="Check for Updates" 
+                            <Button Text="Check for Updates"
                                     Command="{Binding CheckForUpdatesCommand}"
-                                    Style="{StaticResource InlinePrimaryButton}" />
-                            <Button Text="View on GitHub" 
+                                    Style="{StaticResource SecondaryAction}" HeightRequest="{StaticResource SmallButtonHeight}" />
+                            <Button Text="View on GitHub"
                                     Command="{Binding OpenGitHubCommand}"
-                                    Style="{StaticResource SecondaryButton}" 
-                                    HeightRequest="{StaticResource SmallButtonHeight}" />
+                                    Style="{StaticResource SecondaryAction}" HeightRequest="{StaticResource SmallButtonHeight}" />
                         </HorizontalStackLayout>
                     </VerticalStackLayout>
                 </Border>

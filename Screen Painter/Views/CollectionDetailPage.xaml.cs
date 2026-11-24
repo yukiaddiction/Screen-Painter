@@ -29,8 +29,7 @@ public partial class CollectionDetailPage : ContentPage
         }
     }
 
-    private async void OnAddLocalFolderClicked(object sender, EventArgs e)
-    {
+    private async void OnAddLocalFolderClicked(object sender, EventArgs e)    {
         try
         {
             var result = await FolderPicker.Default.PickAsync(CancellationToken.None);
@@ -49,6 +48,18 @@ public partial class CollectionDetailPage : ContentPage
             {
                 _viewModel.AddLocalFolderCommand.Execute(fallbackPath);
             }
+        }
+    }
+
+    private async void OnBackClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            await Shell.Current.GoToAsync("..");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Back Error]: {ex}");
         }
     }
 }

@@ -11,22 +11,9 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(CollectionDetailPage), typeof(CollectionDetailPage));
         Routing.RegisterRoute(nameof(ImageEditorPage), typeof(ImageEditorPage));
         Routing.RegisterRoute(nameof(CollectionGalleryPage), typeof(CollectionGalleryPage));
-        Routing.RegisterRoute(nameof(SettingsPage), typeof(SettingsPage));
+        Routing.RegisterRoute(nameof(ImageViewerPage), typeof(ImageViewerPage));
         Routing.RegisterRoute(nameof(CloudFolderPickerPage), typeof(CloudFolderPickerPage));
         Routing.RegisterRoute(nameof(LogViewerPage), typeof(LogViewerPage));
-    }
-
-    private async void OnSettingsMenuItemClicked(object sender, System.EventArgs e)
-    {
-        FlyoutIsPresented = false; // Close drawer
-        try
-        {
-            await GoToAsync(nameof(SettingsPage));
-        }
-        catch (System.Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Settings Navigation Error]: {ex.Message}");
-        }
     }
 
     private bool _backNavigationInProgress;

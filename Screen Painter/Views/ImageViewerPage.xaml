@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Screen_Painter.ViewModels"
+             x:Class="Screen_Painter.Views.ImageViewerPage"
+             x:DataType="vm:ImageViewerViewModel"
+             Shell.NavBarIsVisible="False"
+             Shell.TabBarIsVisible="False"
+             Title="Preview"
+             BackgroundColor="Black">
+
+    <Grid>
+        <!-- Opaque base so the preview always covers the page beneath it completely. -->
+        <BoxView Color="Black" />
+
+        <!-- One picture, full bleed. AspectFill is how the wallpaper service covers the screen.
+             The thumbnail is set once and the high-resolution preview layers on top, so no visible
+             image element ever has its Source replaced mid-life. -->
+        <Image Source="{Binding CurrentImageSource}" Aspect="AspectFill" IsVisible="{Binding HasImage}" />
+        <Image Source="{Binding PreviewImageSource}" Aspect="AspectFill" IsVisible="{Binding HasPreview}" />
+
+        <!-- Top scrim: the clock has to stay readable over a bright photo -->
+        <BoxView Style="{StaticResource TopScrim}" IsVisible="{Binding IsChromeVisible}" />
+
+        <!-- Input layer. Gestures are bound here rather than on the root Grid: a layout does not
+             receive taps that land on its Image children, so this transparent fill covers the
+             canvas and owns the swipe/tap behaviour. -->
+        <BoxView Color="Transparent">
+            <BoxView.GestureRecognizers>
+                <SwipeGestureRecognizer Direction="Left" Command="{Binding NextCommand}" />
+                <SwipeGestureRecognizer Direction="Right" Command="{Binding PreviousCommand}" />
+                <TapGestureRecognizer Command="{Binding ToggleChromeCommand}" />
+            </BoxView.GestureRecognizers>
+        </BoxView>
+
+        <!-- Floating chrome. InputTransparent + CascadeInputTransparent=False keeps the empty
+             areas tappable for hiding the chrome while the buttons inside still receive taps. -->
+        <Grid IsVisible="{Binding IsChromeVisible}" InputTransparent="True" CascadeInputTransparent="False">
+
+            <!-- Top bar: close, collection, position -->
+            <Grid VerticalOptions="Start" Padding="10,12,16,0" ColumnDefinitions="Auto, *, Auto">
+                <Button Grid.Column="0" Text="&#x2039;" Command="{Binding CloseCommand}"
+                        Style="{StaticResource CanvasIconButton}" VerticalOptions="Center" />
+                <Label Grid.Column="1" Text="{Binding CollectionName}" Style="{StaticResource GlassChromeLabel}"
+                       HorizontalOptions="Center" VerticalOptions="Center" LineBreakMode="TailTruncation" MaxLines="1" />
+                <Label Grid.Column="2" Text="{Binding CounterText}" Style="{StaticResource GlassChromeLabel}"
+                       VerticalOptions="Center" />
+            </Grid>
+
+            <!-- Live lock-screen clock: shows on the canvas exactly as it sits on the lock screen -->
+            <VerticalStackLayout VerticalOptions="Start" Margin="0,104,0,0" Spacing="0" HorizontalOptions="Center">
+                <Label Text="{Binding ClockTime}" Style="{StaticResource ClockTime}" />
+                <Label Text="{Binding ClockDate}" Style="{StaticResource ClockDate}" />
+            </VerticalStackLayout>
+
+            <!-- Glassmorphic floating action dock -->
+            <Border Style="{StaticResource GlassDock}" HorizontalOptions="Center" VerticalOptions="End"
+                    Margin="0,0,0,30" Padding="10,8">
+                <HorizontalStackLayout Spacing="6">
+                    <Button Text="&#x1F5BC;" Command="{Binding ApplyCommand}" IsVisible="{Binding CanApplyDirectly}"
+                            Style="{StaticResource GlassAction}" />
+                    <Button Text="&#x270E;" Command="{Binding FrameCommand}" Style="{StaticResource GlassAction}" />
+                    <Button Text="&#x2715;" Command="{Binding CloseCommand}" Style="{StaticResource GlassAction}" />
+                </HorizontalStackLayout>
+            </Border>
+        </Grid>
+    </Grid>
+</ContentPage>

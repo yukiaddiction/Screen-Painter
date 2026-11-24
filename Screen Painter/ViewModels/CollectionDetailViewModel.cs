@@ -215,6 +215,13 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     public ICommand AddSavedCloudAccountCommand { get; }
     public ICommand GoToSettingsCommand { get; }
     public ICommand RemoveFolderCommand { get; }
+
+    /// <summary>
+    /// Flips one weekday from the chip row. The schedule itself is unchanged: this only drives the
+    /// existing per-day booleans that are written back to the collection on save.
+    /// </summary>
+    public ICommand ToggleDayCommand { get; }
+
     public ICommand EditFramingCommand { get; }
     public ICommand BrowsePicturesCommand { get; }
 
@@ -245,6 +252,14 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         AddSavedCloudAccountCommand = new AsyncCommand(async () => await AddSavedCloudAccountAsync());
         GoToSettingsCommand = new AsyncCommand(async () => await GoToSettingsAsync());
         RemoveFolderCommand = new AsyncCommand<FolderSource>(async (f) => await RemoveFolderAsync(f));
+        ToggleDayCommand = new AsyncCommand<object>(parameter =>
+        {
+            if (parameter is string name && Enum.TryParse<DayOfWeek>(name, out var day))
+            {
+                SetDay(day, !IsDaySelected(day));
+            }
+            return Task.CompletedTask;
+        });
         EditFramingCommand = new AsyncCommand(async () => await EditFramingAsync());
         BrowsePicturesCommand = new AsyncCommand(async () => await BrowsePicturesAsync());
     }
@@ -581,7 +596,9 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private async Task GoToSettingsAsync()
     {
-        await ShellHelper.GoToAsync(nameof(SettingsPage));
+        // Settings is a tab root now, so switch stacks to it instead of pushing a second copy of
+        // the page onto the current stack.
+        await ShellHelper.GoToAsync("//settings");
     }
 
     private async Task RemoveFolderAsync(FolderSource? folder)

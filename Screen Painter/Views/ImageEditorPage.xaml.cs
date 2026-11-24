@@ -38,4 +38,16 @@ public partial class ImageEditorPage : ContentPage
             _viewModel.UpdatePinch(e.Scale);
         }
     }
+
+    private async void OnBackClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            await Shell.Current.GoToAsync("..");
+        }
+        catch (System.Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ImageEditor Back Error]: {ex}");
+        }
+    }
 }

@@ -28,7 +28,17 @@ namespace Screen_Painter
 
         protected override Window CreateWindow(IActivationState? activationState)
         {
-            return new Window(new AppShell());
+            var window = new Window(new AppShell());
+
+#if WINDOWS
+            // Screen Painter ships on phones only. The Windows target exists so the shared XAML
+            // can be built and reviewed on a development machine, so its window is pinned to a
+            // phone viewport and the layout is judged at the width Android sees.
+            window.Width = 412;
+            window.Height = 768;
+#endif
+
+            return window;
         }
     }
 }

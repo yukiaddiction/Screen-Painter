@@ -5,11 +5,21 @@
              x:Class="Screen_Painter.Views.ImageEditorPage"
              x:DataType="vm:ImageEditorViewModel"
              Title="Image Framing &amp; Ratio Editor"
+             Shell.NavBarIsVisible="False"
              BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
 
-    <Grid RowDefinitions="*, Auto" Padding="{StaticResource PageMargin}">
+    <Grid RowDefinitions="Auto, *, Auto" Padding="{StaticResource PageMargin}">
+
+        <Grid Grid.Row="0" Padding="0,0,0,10" ColumnDefinitions="Auto, *" ColumnSpacing="4">
+            <Button Grid.Column="0" Text="&#x2039;" Clicked="OnBackClicked"
+                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="40" Padding="0" VerticalOptions="Center" />
+            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                <Label Text="Framing" Style="{StaticResource MaterialHeaderTitle}" FontSize="{StaticResource SectionTitleFontSize}" />
+                <Label Text="Drag to move · pinch to zoom" Style="{StaticResource MaterialHeaderSub}" />
+            </VerticalStackLayout>
+        </Grid>
         <!-- Live Framing Canvas Visualizer (mirrors device screen framing) -->
-        <Border Grid.Row="0" Style="{StaticResource PreviewCanvasBorder}" Margin="{StaticResource EditorCanvasMargin}">
+        <Border Grid.Row="1" Style="{StaticResource PreviewCanvasBorder}" Margin="{StaticResource EditorCanvasMargin}">
             <Grid>
                 <!-- Ghost layer: full picture, dimmed, unclipped — shows what extends beyond the screen -->
                 <Image Source="{Binding PreviewImageSource}" Aspect="Fill" Opacity="0.35"
@@ -55,10 +65,9 @@
         </Border>
 
         <!-- Adjustment Controls -->
-        <Border Grid.Row="1" Style="{StaticResource PreviewCanvasBorder}" Padding="{StaticResource CardPadding}">
+        <Border Grid.Row="2" Style="{StaticResource MaterialSection}" Padding="{StaticResource CardPadding}">
             <VerticalStackLayout Spacing="{StaticResource GroupSpacing}">
-                <Label Text="Framing Parameters" Style="{StaticResource SectionSubtitleLabel}" FontAttributes="Bold" 
-                       TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+                <Label Text="Framing Parameters" Style="{StaticResource MaterialRowTitle}" />
 
                 <!-- Scale Slider -->
                 <Grid ColumnDefinitions="Auto, *, Auto">
@@ -97,14 +106,14 @@
                 </Grid>
 
                 <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource SectionBottomMargin}">
-                    <Button Grid.Column="0" Text="Reset" Command="{Binding ResetFramingCommand}" 
-                            Style="{StaticResource SecondaryButton}" HeightRequest="{StaticResource StandardButtonHeight}" CornerRadius="{StaticResource ButtonCornerRadius}" />
-                    <Button Grid.Column="1" Text="Apply Framing" Command="{Binding SaveFramingCommand}" 
-                            Style="{StaticResource ActionButton}" CornerRadius="{StaticResource ButtonCornerRadius}" HeightRequest="{StaticResource StandardButtonHeight}" />
+                    <Button Grid.Column="0" Text="Reset" Command="{Binding ResetFramingCommand}"
+                            Style="{StaticResource SecondaryAction}" />
+                    <Button Grid.Column="1" Text="Apply Framing" Command="{Binding SaveFramingCommand}"
+                            Style="{StaticResource PrimaryAction}" />
                 </Grid>
 
-                <Button Text="Remove Per-Image Override (Use Collection Default)" Command="{Binding RemoveOverrideCommand}" 
-                        IsVisible="{Binding IsPerImageMode}" Style="{StaticResource DangerButton}" 
+                <Button Text="Remove Per-Image Override (Use Collection Default)" Command="{Binding RemoveOverrideCommand}"
+                        IsVisible="{Binding IsPerImageMode}" Style="{StaticResource DangerButton}"
                         HeightRequest="{StaticResource StandardButtonHeight}" CornerRadius="{StaticResource ButtonCornerRadius}" />
             </VerticalStackLayout>
         </Border>

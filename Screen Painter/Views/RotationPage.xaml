@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Screen_Painter.ViewModels"
+             xmlns:models="clr-namespace:Screen_Painter.Models"
+             x:Class="Screen_Painter.Views.RotationPage"
+             x:DataType="vm:CollectionsViewModel"
+             Shell.NavBarIsVisible="False"
+             Title="Rotation"
+             BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
+
+    <Grid RowDefinitions="Auto, *">
+
+        <!-- Page header: every tab root carries its own header so the three stacks have a
+             single shared frame instead of mixing native and custom navigation bars. -->
+        <Grid Grid.Row="0" Padding="24,22,24,10" ColumnDefinitions="*, Auto">
+            <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                <Label Text="Rotation" Style="{StaticResource MaterialHeaderTitle}" />
+                <Label Text="What runs, and when" Style="{StaticResource MaterialHeaderSub}" />
+            </VerticalStackLayout>
+            <Button Grid.Column="1" Text="&#xFF0B;" Command="{Binding AddCollectionCommand}"
+                    Style="{StaticResource PrimaryAction}" FontSize="22" Padding="0"
+                    WidthRequest="44" HeightRequest="44" CornerRadius="22" VerticalOptions="Center" />
+        </Grid>
+
+        <RefreshView Grid.Row="1" IsRefreshing="{Binding IsBusy}" Command="{Binding LoadCollectionsCommand}">
+            <CollectionView ItemsSource="{Binding Collections}" Margin="20,4,20,20" SelectionMode="None">
+
+                <CollectionView.EmptyView>
+                    <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center"
+                                         Spacing="{StaticResource ItemSpacing}" Margin="{StaticResource EmptyStateMargin}">
+                        <Label Text="No Wallpaper Collections" Style="{StaticResource MaterialHeaderTitle}"
+                               HorizontalOptions="Center" HorizontalTextAlignment="Center" />
+                        <Label Text="Create a collection, point it at a folder, and it will rotate on the schedule you choose."
+                               Style="{StaticResource MaterialRowHint}" HorizontalOptions="Center" HorizontalTextAlignment="Center" />
+                        <Button Text="Create First Collection" Command="{Binding AddCollectionCommand}"
+                                Style="{StaticResource PrimaryAction}" HorizontalOptions="Center" />
+                    </VerticalStackLayout>
+                </CollectionView.EmptyView>
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="models:WallpaperCollection">
+                        <Border Style="{StaticResource MaterialSection}" Margin="0,0,0,10" Padding="16">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnRowTapped" CommandParameter="{Binding Id}" />
+                            </Border.GestureRecognizers>
+
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="6">
+                                <VerticalStackLayout Grid.Column="0" Spacing="5" VerticalOptions="Center">
+                                    <Label Text="{Binding Name}" Style="{StaticResource MaterialRowTitle}"
+                                           LineBreakMode="TailTruncation" MaxLines="1" />
+                                    <HorizontalStackLayout Spacing="6">
+                                        <Border Style="{StaticResource StatusPill}">
+                                            <Label Text="{Binding Target}" Style="{StaticResource StatusPillText}" />
+                                        </Border>
+                                        <Border Style="{StaticResource StatusPill}" IsVisible="{Binding IsTimerEnabled}">
+                                            <Label Text="{Binding TimerIntervalMinutes, StringFormat='Timer {0}m'}" Style="{StaticResource StatusPillText}" />
+                                        </Border>
+                                        <Border Style="{StaticResource StatusPill}" IsVisible="{Binding IsScreenAwakeEnabled}">
+                                            <Label Text="On wake" Style="{StaticResource StatusPillText}" />
+                                        </Border>
+                                        <Border Style="{StaticResource StatusPill}" IsVisible="{Binding IsScheduleEnabled}">
+                                            <Label Text="Scheduled" Style="{StaticResource StatusPillText}" />
+                                        </Border>
+                                    </HorizontalStackLayout>
+                                </VerticalStackLayout>
+
+                                <HorizontalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Switch IsToggled="{Binding IsEnabled, Mode=OneWay}" Toggled="OnSwitchToggled"
+                                            Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
+                                    <Button Text="&#x22EF;" Clicked="OnRowMoreClicked" CommandParameter="{Binding .}"
+                                            Style="{StaticResource GhostAction}" FontSize="20"
+                                            WidthRequest="40" Padding="0" VerticalOptions="Center" />
+                                </HorizontalStackLayout>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </RefreshView>
+    </Grid>
+</ContentPage>

@@ -5,29 +5,25 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
     xmlns:views="clr-namespace:Screen_Painter.Views"
     Title="Screen Painter"
-    FlyoutBehavior="Flyout"
-    FlyoutBackgroundColor="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}"
-    BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
+    FlyoutBehavior="Disabled"
+    BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}"
+    Shell.TabBarBackgroundColor="{StaticResource DarkPageBg}"
+    Shell.TabBarForegroundColor="{StaticResource DarkPrimaryText}"
+    Shell.TabBarTitleColor="{StaticResource DarkPrimaryText}"
+    Shell.TabBarUnselectedColor="{StaticResource DarkSecondaryText}"
+    Shell.NavBarHasShadow="False">
 
-    <!-- Left Flyout Header Banner -->
-    <Shell.FlyoutHeader>
-        <Grid HeightRequest="140" 
-              BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}" 
-              Padding="20">
-            <VerticalStackLayout VerticalOptions="End" Spacing="4">
-                <Label Text="Screen Painter" FontSize="22" FontAttributes="Bold" 
-                       TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
-                <Label Text="Automatic Live Wallpaper Engine" FontSize="12" 
-                       TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
-            </VerticalStackLayout>
-        </Grid>
-    </Shell.FlyoutHeader>
-
-    <!-- Left Drawer Navigation Items -->
-    <FlyoutItem Title="Wallpaper Collections" Route="CollectionsPage">
-        <ShellContent ContentTemplate="{DataTemplate views:CollectionsPage}" />
-    </FlyoutItem>
-
-    <MenuItem Text="Cloud Accounts &amp; Settings" Clicked="OnSettingsMenuItemClicked" />
+    <!--
+      Three tabs, three navigation stacks. The tab bar is painted from the dark canvas side of
+      the palette in both themes: it sits directly under the always-dark Browse canvas, so
+      following the light theme there would leave a bright strip under a dark page.
+      Icons are omitted rather than faked with an emoji glyph: Shell tab icons are ImageSources,
+      and a text glyph inside one renders inconsistently across platforms.
+    -->
+    <TabBar Route="root">
+        <ShellContent Title="Browse" Route="browse" ContentTemplate="{DataTemplate views:CollectionsPage}" />
+        <ShellContent Title="Rotate" Route="rotate" ContentTemplate="{DataTemplate views:RotationPage}" />
+        <ShellContent Title="Settings" Route="settings" ContentTemplate="{DataTemplate views:SettingsPage}" />
+    </TabBar>
 
 </Shell>
