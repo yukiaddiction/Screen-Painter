@@ -9,8 +9,6 @@ namespace Screen_Painter.Services.Security;
 
 public class SecureStorageService : ISecureStorageService
 {
-    private const string EnvelopePrefix = "SP1:";
-
     private readonly ILogger<SecureStorageService> _logger;
     private readonly ISecureStorageFacade _storage;
     private readonly SecureKeyStore _keyStore;
@@ -31,7 +29,7 @@ public class SecureStorageService : ISecureStorageService
         // envelope would tell the caller "saved" while the credential had been dropped, and the
         // user would only discover it later as an authentication failure.
         var encKey = await _keyStore.GetEncryptionKeyAsync();
-        return EnvelopePrefix + EncryptEnvelope(encKey, plainText);
+        return CredentialEnvelope.Encrypt(encKey, plainText);
     }
 
     public async Task<string?> DecryptAndGetAsync(string keyOrCipher)
@@ -39,8 +37,8 @@ public class SecureStorageService : ISecureStorageService
         if (string.IsNullOrEmpty(keyOrCipher))
             return null;
 
-        // New format: the value is a self-describing ciphertext envelope.
-        if (keyOrCipher.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
+        // New format: a self-describing ciphertext envelope (SP1 legacy or SP2 current).
+        if (CredentialEnvelope.IsEnvelope(keyOrCipher))
         {
             byte[] encKey;
             try
@@ -57,7 +55,7 @@ public class SecureStorageService : ISecureStorageService
 
             try
             {
-                return DecryptEnvelope(encKey, keyOrCipher.Substring(EnvelopePrefix.Length));
+                return CredentialEnvelope.Decrypt(encKey, keyOrCipher);
             }
             catch (Exception ex)
             {
@@ -89,7 +87,7 @@ public class SecureStorageService : ISecureStorageService
         {
             // Only legacy GUID entries live in SecureStorage; envelopes are stored
             // in the account JSON itself and need no platform cleanup.
-            if (!string.IsNullOrEmpty(key) && !key.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(key) && !CredentialEnvelope.IsEnvelope(key))
                 _storage.Remove(key);
         }
         catch (Exception ex)
