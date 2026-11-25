@@ -68,7 +68,14 @@ public class AutoFramingService : IAutoFramingService
         // Cloud images are popped from the cache directory and re-downloaded under the same name,
         // so the remote identifier is the only key that survives an apply. Fall back to the path
         // for local files, where the path is itself the stable identity.
-        var key = string.IsNullOrEmpty(detectionKey) ? imagePath : detectionKey;
+        // The caller's key is not authoritative: a null key used to fall back to the raw path, which
+        // is not the identity the rest of the app uses. Cloud pictures are deleted from the cache
+        // after every apply and re-downloaded later, so a path-keyed detection never comes back as a
+        // hit. ImageIdentity is the single derivation the repeat history and the detection cache
+        // already agree on; use it here instead of letting each call site invent a key.
+        var key = string.IsNullOrEmpty(detectionKey)
+            ? ImageIdentity.FromFilePath(imagePath)
+            : detectionKey;
 
         // Resolved outside the try: a missing display must not be mistaken for a detection fault.
         var surface = WallpaperSurfaceSize.NormalizeToPortrait(
