@@ -266,7 +266,13 @@ public class FaceDetectorAndroid : IFaceDetector
                 BitmapFactory.DecodeStream(stream, null, options);
             }
 
-            return (options.OutWidth, options.OutHeight);
+            int orientation;
+            using (var stream = OpenStream(context, imagePath))
+            {
+                orientation = ImageOrientation.Read(stream);
+            }
+
+            return ImageOrientation.RotateSize(options.OutWidth, options.OutHeight, orientation);
         }
         catch
         {
@@ -308,7 +314,14 @@ public class FaceDetectorAndroid : IFaceDetector
             if (stream == null)
                 return null;
 
-            return BitmapFactory.DecodeStream(stream, null, decodeOptions);
+            var decoded = BitmapFactory.DecodeStream(stream, null, decodeOptions);
+            if (decoded == null)
+                return null;
+
+            // Face boxes are normalized against the bitmap MediaPipe actually sees, so the rotation
+            // has to happen before inference: a sideways face is much harder for BlazeFace to find.
+            using var exifStream = OpenStream(context, imagePath);
+            return ImageOrientation.Apply(decoded, ImageOrientation.Read(exifStream));
         }
         catch
         {

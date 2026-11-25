@@ -8,6 +8,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 using Screen_Painter.Services.Storage;
+#if ANDROID
+using Screen_Painter.Platforms.Android;
+#endif
 
 namespace Screen_Painter.Services.Imaging;
 
@@ -103,8 +106,19 @@ public class ThumbnailService : IThumbnailService
                 Android.Graphics.BitmapFactory.DecodeStream(stream, null, boundsOptions);
             }
 
-            if (boundsOptions.OutWidth > 0 && boundsOptions.OutHeight > 0)
-                return (boundsOptions.OutWidth, boundsOptions.OutHeight);
+            if (boundsOptions.OutWidth <= 0 || boundsOptions.OutHeight <= 0)
+                return null;
+
+            // The header reports the stored (usually landscape) size. At 90/270 degrees the picture
+            // displays rotated, so its usable size has the sides swapped; without this the
+            // auto-framing gate compares a portrait picture against a landscape shape.
+            int orientation;
+            using (var stream = OpenReadStream(path))
+            {
+                orientation = ImageOrientation.Read(stream);
+            }
+
+            return ImageOrientation.RotateSize(boundsOptions.OutWidth, boundsOptions.OutHeight, orientation);
         }
         catch (Exception ex)
         {
@@ -268,9 +282,13 @@ public class ThumbnailService : IThumbnailService
         }
 
         var decodeOptions = new Android.Graphics.BitmapFactory.Options { InSampleSize = sampleSize };
-        var bitmap = Android.Graphics.BitmapFactory.DecodeFile(sourcePath, decodeOptions);
-        if (bitmap == null)
+        var decoded = Android.Graphics.BitmapFactory.DecodeFile(sourcePath, decodeOptions);
+        if (decoded == null)
             return false;
+
+        // Cameras store portrait photos as landscape pixels plus an EXIF orientation tag, so the
+        // thumbnail has to be rotated before it is written or every portrait picture shows sideways.
+        var bitmap = ImageOrientation.Apply(decoded, ImageOrientation.ReadFile(sourcePath));
 
         try
         {

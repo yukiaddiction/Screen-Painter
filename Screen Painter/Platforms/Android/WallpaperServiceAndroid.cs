@@ -219,10 +219,8 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
     }
 
-    private static int CalculateInSampleSize(BitmapFactory.Options options, int reqWidth, int reqHeight)
+    private static int CalculateInSampleSize(int width, int height, int reqWidth, int reqHeight)
     {
-        int height = options.OutHeight;
-        int width = options.OutWidth;
         int inSampleSize = 1;
 
         // Downscale if EITHER dimension exceeds the target. Using the original
@@ -253,7 +251,19 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
                 BitmapFactory.DecodeStream(stream, null, options);
             }
 
-            options.InSampleSize = CalculateInSampleSize(options, reqWidth, reqHeight);
+            // EXIF orientation is applied after decoding, so the sampling budget must be chosen for
+            // the size the bitmap will actually have: a portrait photo stored as landscape pixels
+            // swaps its sides when it is rotated upright.
+            int orientation;
+            using (var stream = OpenStream(context, imagePath))
+            {
+                orientation = ImageOrientation.Read(stream);
+            }
+
+            var (orientedWidth, orientedHeight) =
+                ImageOrientation.RotateSize(options.OutWidth, options.OutHeight, orientation);
+
+            options.InSampleSize = CalculateInSampleSize(orientedWidth, orientedHeight, reqWidth, reqHeight);
             options.InJustDecodeBounds = false;
             options.InPreferredConfig = Bitmap.Config.Argb8888;
             options.InScaled = false;
@@ -264,7 +274,8 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             using (var stream = OpenStream(context, imagePath))
             {
                 if (stream == null) return null;
-                return BitmapFactory.DecodeStream(stream, null, options);
+                var decoded = BitmapFactory.DecodeStream(stream, null, options);
+                return decoded == null ? null : ImageOrientation.Apply(decoded, orientation);
             }
         }
         catch
