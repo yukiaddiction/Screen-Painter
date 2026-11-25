@@ -41,6 +41,9 @@ public static class MauiProgram
         AppConstants.Initialize(appSettings);
 
         // Register Core Security & Storage Services
+        // Explicit rather than relying on the optional constructor parameter, so a container
+        // change cannot silently leave the service without a secure-storage implementation.
+        builder.Services.AddSingleton<ISecureStorageFacade>(MauiSecureStorageFacade.Instance);
         builder.Services.AddSingleton<ISecureStorageService, SecureStorageService>();
         builder.Services.AddSingleton<ICloudAccountService, CloudAccountService>();
         builder.Services.AddSingleton<IStorageProvider, LocalStorageProvider>();

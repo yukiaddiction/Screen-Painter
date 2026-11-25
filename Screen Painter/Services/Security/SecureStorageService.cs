@@ -2,70 +2,24 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Microsoft.Maui.Storage;
 
 namespace Screen_Painter.Services.Security;
 
 public class SecureStorageService : ISecureStorageService
 {
-    private const string MasterKeyName = "ScreenPainter_MasterAesKey";
     private const string EnvelopePrefix = "SP1:";
-    private readonly ILogger<SecureStorageService> _logger;
-    private readonly SemaphoreSlim _keyLock = new(1, 1);
-    private byte[]? _cachedKey;
 
-    public SecureStorageService(ILogger<SecureStorageService> logger)
+    private readonly ILogger<SecureStorageService> _logger;
+    private readonly ISecureStorageFacade _storage;
+    private readonly SecureKeyStore _keyStore;
+
+    public SecureStorageService(ILogger<SecureStorageService> logger, ISecureStorageFacade? storage = null)
     {
         _logger = logger;
-    }
-
-    private async Task<byte[]> GetEncryptionKeyAsync()
-    {
-        if (_cachedKey != null)
-            return _cachedKey;
-
-        await _keyLock.WaitAsync();
-        try
-        {
-            if (_cachedKey != null)
-                return _cachedKey;
-
-            try
-            {
-                var stored = await SecureStorage.Default.GetAsync(MasterKeyName);
-                if (!string.IsNullOrEmpty(stored))
-                {
-                    _cachedKey = Convert.FromBase64String(stored);
-                    return _cachedKey;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to read master encryption key from SecureStorage");
-            }
-
-            var newKey = new byte[32];
-            RandomNumberGenerator.Fill(newKey);
-
-            try
-            {
-                await SecureStorage.Default.SetAsync(MasterKeyName, Convert.ToBase64String(newKey));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to persist master encryption key to SecureStorage");
-            }
-
-            _cachedKey = newKey;
-            return newKey;
-        }
-        finally
-        {
-            _keyLock.Release();
-        }
+        _storage = storage ?? MauiSecureStorageFacade.Instance;
+        _keyStore = new SecureKeyStore(_storage, logger);
     }
 
     public async Task<string> EncryptAndSaveAsync(string key, string plainText)
@@ -73,16 +27,11 @@ public class SecureStorageService : ISecureStorageService
         if (string.IsNullOrEmpty(plainText))
             return string.Empty;
 
-        try
-        {
-            var encKey = await GetEncryptionKeyAsync();
-            return EnvelopePrefix + EncryptEnvelope(encKey, plainText);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to encrypt credential");
-            return string.Empty;
-        }
+        // SecureStorageUnavailableException is deliberately not caught here. Returning an empty
+        // envelope would tell the caller "saved" while the credential had been dropped, and the
+        // user would only discover it later as an authentication failure.
+        var encKey = await _keyStore.GetEncryptionKeyAsync();
+        return EnvelopePrefix + EncryptEnvelope(encKey, plainText);
     }
 
     public async Task<string?> DecryptAndGetAsync(string keyOrCipher)
@@ -93,9 +42,21 @@ public class SecureStorageService : ISecureStorageService
         // New format: the value is a self-describing ciphertext envelope.
         if (keyOrCipher.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
         {
+            byte[] encKey;
             try
             {
-                var encKey = await GetEncryptionKeyAsync();
+                encKey = await _keyStore.GetEncryptionKeyAsync();
+            }
+            catch (SecureStorageUnavailableException ex)
+            {
+                // Every caller already treats null as "no stored credential", so the operation
+                // fails as unauthenticated instead of crashing — and nothing is overwritten.
+                _logger.LogError(ex, "Cannot decrypt credential envelope — secure storage is unavailable");
+                return null;
+            }
+
+            try
+            {
                 return DecryptEnvelope(encKey, keyOrCipher.Substring(EnvelopePrefix.Length));
             }
             catch (Exception ex)
@@ -110,7 +71,7 @@ public class SecureStorageService : ISecureStorageService
         // existing accounts keep working; new writes use the envelope format.
         try
         {
-            var legacy = await SecureStorage.Default.GetAsync(keyOrCipher);
+            var legacy = await _storage.GetAsync(keyOrCipher);
             if (!string.IsNullOrEmpty(legacy))
                 return legacy;
         }
@@ -129,12 +90,13 @@ public class SecureStorageService : ISecureStorageService
             // Only legacy GUID entries live in SecureStorage; envelopes are stored
             // in the account JSON itself and need no platform cleanup.
             if (!string.IsNullOrEmpty(key) && !key.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
-                SecureStorage.Default.Remove(key);
+                _storage.Remove(key);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to remove credential from SecureStorage for key {Key}", key);
         }
+
         return Task.CompletedTask;
     }
 

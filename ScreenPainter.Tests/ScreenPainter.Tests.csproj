@@ -48,6 +48,8 @@
     <Compile Include="..\Screen Painter\Services\Storage\OAuthHostPolicy.cs" />
     <Compile Include="..\Screen Painter\Services\IFileStore.cs" />
     <Compile Include="..\Screen Painter\Services\JsonFileRepository.cs" />
+    <Compile Include="..\Screen Painter\Services\Security\ISecureStorageFacade.cs" />
+    <Compile Include="..\Screen Painter\Services\Security\SecureKeyStore.cs" />
   </ItemGroup>
 
 </Project>
