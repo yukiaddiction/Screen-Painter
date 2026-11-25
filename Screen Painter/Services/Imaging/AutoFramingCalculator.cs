@@ -145,9 +145,7 @@ public static class AutoFramingCalculator
             Scale = scale / baseFillScale,
             // The user's manual offset stays a pure fine-tune on top of the computed placement.
             OffsetX = (placedX - centredX) + baseConfig.OffsetX,
-            OffsetY = (placedY - centredY) + baseConfig.OffsetY,
-            AspectRatioMode = baseConfig.AspectRatioMode,
-            CustomAspectRatio = baseConfig.CustomAspectRatio
+            OffsetY = (placedY - centredY) + baseConfig.OffsetY
         };
     }
 

@@ -91,7 +91,15 @@ public class FaceDetectorAndroid : IFaceDetector
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var bitmap = DecodeBounded(context, imagePath, width, height);
+        // The decode budget is the AutoFraming "DetectionMaxPixels" setting. Clamped because the
+        // value is file-editable: an absurd one would force a full-size decode on a 48MP photo and
+        // take the process down with the OutOfMemoryError this bound exists to prevent.
+        int maxLongEdge = Math.Clamp(
+            options?.MaxPixels ?? AutoFramingOptions.PreferredDecodeLongEdge,
+            256,
+            2048);
+
+        using var bitmap = DecodeBounded(context, imagePath, width, height, maxLongEdge);
         if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
             return null;
 
@@ -281,21 +289,22 @@ public class FaceDetectorAndroid : IFaceDetector
     }
 
     /// <summary>
-    /// Decodes the image no larger than <see cref="AutoFramingOptions.PreferredDecodeLongEdge"/> on
-    /// its long edge, halving with BitmapFactory's inSampleSize. Detection does not need full
-    /// resolution, and this is what keeps inference memory-bounded on a very large photo.
+    /// Decodes the image no larger than <paramref name="maxLongEdge"/> on its long edge, halving with
+    /// BitmapFactory's inSampleSize. Detection does not need full resolution, and this is what keeps
+    /// inference memory-bounded on a very large photo.
     /// </summary>
     private static Bitmap? DecodeBounded(
         global::Android.Content.Context context,
         string imagePath,
         int width,
-        int height)
+        int height,
+        int maxLongEdge)
     {
         try
         {
             int sampleSize = 1;
             int longEdge = Math.Max(width, height);
-            while (longEdge / sampleSize > AutoFramingOptions.PreferredDecodeLongEdge)
+            while (longEdge / sampleSize > maxLongEdge)
             {
                 sampleSize *= 2;
             }

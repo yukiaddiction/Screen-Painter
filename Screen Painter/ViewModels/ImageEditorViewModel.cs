@@ -281,18 +281,6 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         }
     }
 
-    public Models.AspectRatioMode AspectRatioMode
-    {
-        get => _framing.AspectRatioMode;
-        set
-        {
-            if (_framing.AspectRatioMode != value)
-            {
-                _framing.AspectRatioMode = value;
-                OnPropertyChanged();
-            }
-        }
-    }
 
     public ICommand SaveFramingCommand { get; }
     public ICommand ResetFramingCommand { get; }
@@ -419,9 +407,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
     {
         Scale = source.Scale,
         OffsetX = source.OffsetX,
-        OffsetY = source.OffsetY,
-        AspectRatioMode = source.AspectRatioMode,
-        CustomAspectRatio = source.CustomAspectRatio
+        OffsetY = source.OffsetY
     };
 
     private async Task LoadFramingConfigAsync(string collectionId)
@@ -448,11 +434,9 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         Scale = Framing.Scale;
         OffsetX = Framing.OffsetX;
         OffsetY = Framing.OffsetY;
-        AspectRatioMode = Framing.AspectRatioMode;
         OnPropertyChanged(nameof(Scale));
         OnPropertyChanged(nameof(OffsetX));
         OnPropertyChanged(nameof(OffsetY));
-        OnPropertyChanged(nameof(AspectRatioMode));
         OnPropertyChanged(nameof(PreviewOffsetX));
         OnPropertyChanged(nameof(PreviewOffsetY));
         OnPropertyChanged(nameof(GhostWidth));
@@ -567,6 +551,5 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         Scale = 1.0;
         OffsetX = 0.0;
         OffsetY = 0.0;
-        AspectRatioMode = Models.AspectRatioMode.AspectFill;
     }
 }

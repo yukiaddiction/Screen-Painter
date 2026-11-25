@@ -16,9 +16,7 @@ public class FramingOverrideTests
             {
                 Scale = 1.5,
                 OffsetX = -42.0,
-                OffsetY = 17.5,
-                AspectRatioMode = AspectRatioMode.AspectFit,
-                CustomAspectRatio = 0.75
+                OffsetY = 17.5
             }
         };
 
@@ -31,8 +29,6 @@ public class FramingOverrideTests
         Assert.Equal(original.Config.Scale, restored.Config.Scale);
         Assert.Equal(original.Config.OffsetX, restored.Config.OffsetX);
         Assert.Equal(original.Config.OffsetY, restored.Config.OffsetY);
-        Assert.Equal(original.Config.AspectRatioMode, restored.Config.AspectRatioMode);
-        Assert.Equal(original.Config.CustomAspectRatio, restored.Config.CustomAspectRatio);
     }
 
     [Fact]
