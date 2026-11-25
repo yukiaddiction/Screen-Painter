@@ -91,7 +91,7 @@ public class FaceDetectionCache
         IFaceDetector detector,
         CancellationToken cancellationToken = default)
     {
-        var hit = await TryGetArbitrarySizeAsync(detectionKey).ConfigureAwait(false);
+        var hit = await TryGetArbitrarySizeAsync(detectionKey, FaceDetectorModel.Version).ConfigureAwait(false);
         if (hit != null)
             return hit;
 
@@ -144,8 +144,13 @@ public class FaceDetectionCache
     /// <summary>
     /// Looks up a detection when the caller does not know the cached dimensions yet. The stored
     /// dimensions are authoritative and are returned alongside the faces.
+    ///
+    /// <para>
+    /// The model version is part of the match: normalized boxes are that model's opinion, so a
+    /// bumped model must re-detect instead of reusing geometry from an older one.
+    /// </para>
     /// </summary>
-    public async Task<FaceDetectionResult?> TryGetArbitrarySizeAsync(string detectionKey)
+    public async Task<FaceDetectionResult?> TryGetArbitrarySizeAsync(string detectionKey, string modelVersion)
     {
         if (string.IsNullOrEmpty(detectionKey))
             return null;
@@ -156,6 +161,7 @@ public class FaceDetectionCache
 
         var match = entries
             .Where(e => e.DetectionKey.StartsWith(prefix, StringComparison.Ordinal) &&
+                        string.Equals(e.ModelVersion, modelVersion, StringComparison.Ordinal) &&
                         e.DetectedAtUtc >= cutoff &&
                         e.ImageWidth > 0 && e.ImageHeight > 0)
             .OrderByDescending(e => e.DetectedAtUtc)
@@ -288,6 +294,13 @@ public class FaceDetectionCache
                 var parsed = JsonSerializer.Deserialize<List<FaceDetectionEntry>>(json);
                 if (parsed != null)
                 {
+                    // Entries from a different model cannot answer this build's questions, so they
+                    // are dropped on load rather than lingering and matching by prefix.
+                    int dropped = parsed.RemoveAll(e =>
+                        !string.Equals(e.ModelVersion, FaceDetectorModel.Version, StringComparison.Ordinal));
+                    if (dropped > 0)
+                        _logger?.LogInformation("Dropped {Count} cached detections from a different model version", dropped);
+
                     _entries = parsed;
                     return _entries;
                 }
