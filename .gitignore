@@ -61,3 +61,6 @@ nunit-*.xml
 
 # MAUI / build publish outputs
 [Pp]ublish/
+
+# AI coding agent scratch files (must never be committed by the CI job)
+.aider*
