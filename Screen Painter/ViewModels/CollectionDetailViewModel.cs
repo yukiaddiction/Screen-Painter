@@ -316,6 +316,12 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private async Task SaveCollectionSafeAsync()
     {
+        if (_isNew)
+        {
+            System.Diagnostics.Debug.WriteLine("[CollectionDetail] Autosave skipped — the collection has not been saved yet");
+            return;
+        }
+
         try
         {
             await _scheduler.SaveCollectionAsync(CurrentCollection);
@@ -353,12 +359,21 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         HasSavedCloudAccounts = accounts.Any();
     }
 
+    /// <summary>
+    /// True while the collection on screen has never been saved. Autosaves are suppressed in that
+    /// state: a switch flip or a folder add used to persist a half-edited collection the user never
+    /// confirmed — created with IsEnabled already true and bypassing SaveAsync's trigger check.
+    /// The explicit Save (and Apply now, which has to commit to apply) clear the flag.
+    /// </summary>
+    private bool _isNew;
+
     private async Task LoadCollectionAsync(string id)
     {
         await CheckCloudAccountsStatusAsync();
 
         var list = await _scheduler.GetAllCollectionsAsync();
         var match = list.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
+        _isNew = match == null;
         if (match != null)
         {
             CurrentCollection = match;
@@ -405,7 +420,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     {
         try
         {
-            await _scheduler.SaveCollectionAsync(CurrentCollection);
+            await SaveCollectionSafeAsync();
         }
         catch (Exception ex)
         {
@@ -417,7 +432,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     {
         try
         {
-            await _scheduler.SaveCollectionAsync(CurrentCollection);
+            await SaveCollectionSafeAsync();
         }
         catch (Exception ex)
         {
@@ -469,6 +484,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         CurrentCollection.Folders = FolderSources.ToList();
         await RefreshFramingFromStoreAsync();
         await _scheduler.SaveCollectionAsync(CurrentCollection);
+        // The collection exists now, so later edits to it may autosave as usual.
+        _isNew = false;
         var collectionToCache = CurrentCollection;
         _ = Task.Run(async () =>
         {
@@ -495,6 +512,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             CurrentCollection.Folders = FolderSources.ToList();
             await RefreshFramingFromStoreAsync();
             await _scheduler.SaveCollectionAsync(CurrentCollection);
+            // Apply now has to commit the collection to disk for the rotation to find it.
+            _isNew = false;
             await _cacheManager.PreCacheCollectionAsync(CurrentCollection, 1);
 
             string? selectedImage = null;
@@ -563,7 +582,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         };
         FolderSources.Add(folder);
         CurrentCollection.Folders = FolderSources.ToList();
-        await _scheduler.SaveCollectionAsync(CurrentCollection);
+        await SaveCollectionSafeAsync();
 
         System.Diagnostics.Debug.WriteLine($"[CollectionDetail] Local folder added: {folder.Name} — path: {folder.PathOrUrl}");
 
@@ -608,7 +627,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         {
             FolderSources.Remove(folder);
             CurrentCollection.Folders = FolderSources.ToList();
-            await _scheduler.SaveCollectionAsync(CurrentCollection);
+            await SaveCollectionSafeAsync();
         }
         catch (Exception ex)
         {
