@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Screen_Painter.Services;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Android.App;
 using Android.App.Usage;
@@ -37,7 +38,6 @@ public class WallpaperForegroundService : Service
     private readonly object _timerCtsLock = new();
     private int _evaluationInProgress;
     private int _startReinitInProgress;
-    private int _screenEventInProgress;
     private int _evaluationSkipCount;
     private DateTime _lastEvaluationSkipLog = DateTime.MinValue;
     private DateTime _lastNoActiveCollectionsLog = DateTime.MinValue;
@@ -45,6 +45,21 @@ public class WallpaperForegroundService : Service
     private volatile bool _onHomeScreen;
     private HashSet<string>? _launcherPackages;
     private int _onVisibleCheckInProgress;
+
+    /// <summary>
+    /// Pending screen-off/on notifications, capacity one. A newer event replaces an older one that
+    /// has not been processed yet, so the single reader always wakes up to the current screen state.
+    /// </summary>
+    private readonly Channel<bool> _screenEvents = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false
+        });
+
+    private readonly object _screenEventPumpLock = new();
+    private Task? _screenEventPump;
     private volatile bool _lastKnownActive = true;
     private static WallpaperForegroundService? _instance;
     // Persisted, so a restarted service resumes each collection's cadence instead of treating it
@@ -739,49 +754,57 @@ public class WallpaperForegroundService : Service
 
     private void HandleScreenEvent(bool isScreenOff)
     {
-        // Skip overlapping screen events; the rotation cooldown already makes a rapid
-        // repeat a no-op, so dropping the extra event avoids piling up work + wakelocks.
-        if (Interlocked.Exchange(ref _screenEventInProgress, 1) == 1)
-        {
-            GetLogger().LogDebug("Screen event skipped — a rotation is already in progress");
-            return;
-        }
+        // The screen can switch off and on again while a rotation is still running. The old
+        // drop-flag threw away every event that arrived during work, including the last one, so the
+        // service could keep believing the opposite screen state. The queue keeps only the newest
+        // pending state, which is the only one that still describes reality by the time it runs.
+        _onHomeScreen = !isScreenOff;
 
-        if (!isScreenOff)
-            _onHomeScreen = true;
-        else
-            _onHomeScreen = false;
-
-        var log = GetLogger();
-
-        // Only hold a wake lock when there is actually rotation work to do. When no
-        // collection is enabled the flag is false and we skip both the wake lock and
-        // the background task entirely.
         if (!_lastKnownActive)
         {
-            log.LogDebug("Screen event ignored — no enabled collections");
-            Interlocked.Exchange(ref _screenEventInProgress, 0);
+            GetLogger().LogDebug("Screen event ignored — no enabled collections");
             return;
         }
 
-        var wakeLock = AcquireScreenEventWakeLock(log);
+        EnsureScreenEventPump(GetLogger());
+        _screenEvents.Writer.TryWrite(isScreenOff);
+    }
 
-        _ = Task.Run(async () =>
+    /// <summary>Starts the one reader that processes screen events in order.</summary>
+    private void EnsureScreenEventPump(ILogger log)
+    {
+        lock (_screenEventPumpLock)
         {
-            try
+            _screenEventPump ??= Task.Run(PumpScreenEventsAsync);
+        }
+    }
+
+    private async Task PumpScreenEventsAsync()
+    {
+        var log = GetLogger();
+        try
+        {
+            await foreach (bool isScreenOff in _screenEvents.Reader.ReadAllAsync())
             {
-                await ProcessScreenEventAsync(isScreenOff, log);
+                var wakeLock = AcquireScreenEventWakeLock(log);
+                try
+                {
+                    await ProcessScreenEventAsync(isScreenOff, log);
+                }
+                catch (Exception ex)
+                {
+                    log.LogError(ex, "Screen event processing error");
+                }
+                finally
+                {
+                    ReleaseWakeLock(wakeLock, log);
+                }
             }
-            catch (Exception ex)
-            {
-                log.LogError(ex, "Screen event processing error");
-            }
-            finally
-            {
-                ReleaseWakeLock(wakeLock, log);
-                Interlocked.Exchange(ref _screenEventInProgress, 0);
-            }
-        });
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Screen event pump stopped");
+        }
     }
 
     private PowerManager.WakeLock? AcquireScreenEventWakeLock(ILogger log)
@@ -1003,6 +1026,9 @@ public class WallpaperForegroundService : Service
         _timerCts?.Cancel();
         _timerCts?.Dispose();
         _timerCts = null;
+
+        // Let the screen-event reader finish instead of leaving it awaiting a channel forever.
+        _screenEvents.Writer.TryComplete();
 
         if (_awakeReceiver != null)
         {
