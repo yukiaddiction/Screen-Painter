@@ -21,9 +21,6 @@ public class UpdateCheckService : IUpdateCheckService
     private const string LastAutoCheckPrefKey = "LastAutoUpdateCheckUtc";
     private static readonly string ApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
 
-    private static readonly TimeSpan ManualCheckCooldown = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan AutoCheckCooldown = TimeSpan.FromHours(24);
-
     private readonly HttpClient _httpClient;
     private DateTime _lastManualCheckUtc = DateTime.MinValue;
 
@@ -39,24 +36,21 @@ public class UpdateCheckService : IUpdateCheckService
     {
         var now = DateTime.UtcNow;
 
-        if (!bypassCooldown)
-        {
-            var lastAutoTicks = Preferences.Default.Get(LastAutoCheckPrefKey, 0L);
-            var lastAutoCheckUtc = lastAutoTicks > 0 ? new DateTime(lastAutoTicks, DateTimeKind.Utc) : DateTime.MinValue;
-            if (now - lastAutoCheckUtc < AutoCheckCooldown)
-                return new UpdateCheckResult { UpdateAvailable = false };
-        }
+        var lastAutoTicks = Preferences.Default.Get(LastAutoCheckPrefKey, 0L);
+        var lastAutoCheckUtc = lastAutoTicks > 0 ? new DateTime(lastAutoTicks, DateTimeKind.Utc) : DateTime.MinValue;
 
-        if (bypassCooldown && now - _lastManualCheckUtc < ManualCheckCooldown)
+        if (!UpdateCheckPolicy.ShouldCheck(bypassCooldown, now, lastAutoCheckUtc, _lastManualCheckUtc))
             return new UpdateCheckResult { UpdateAvailable = false };
 
-        _lastManualCheckUtc = now;
-        Preferences.Default.Set(LastAutoCheckPrefKey, now.Ticks);
+        if (UpdateCheckPolicy.ShouldStampAutoCheck(bypassCooldown))
+            Preferences.Default.Set(LastAutoCheckPrefKey, now.Ticks);
+        else
+            _lastManualCheckUtc = now;
 
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var response = await _httpClient.GetAsync(ApiUrl, cts.Token);
+            using var response = await _httpClient.GetAsync(ApiUrl, cts.Token);
 
             if (!response.IsSuccessStatusCode)
                 return new UpdateCheckResult { ErrorMessage = $"Server returned {response.StatusCode}" };
