@@ -3,8 +3,8 @@ using System;
 using Android.App;
 using Android.Content;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Services;
-using Screen_Painter.Services.Logging;
 
 namespace Screen_Painter.Platforms.Android;
 
@@ -21,7 +21,8 @@ public class ScreenAwakeReceiver : BroadcastReceiver
         if (!isScreenOff && !isUserPresent) return;
 
         var log = GetLogger();
-        log.LogInformation("Screen event: {Event}", isScreenOff ? "ScreenOff" : "UserPresent");
+        // High-frequency event (every screen off/on): Debug keeps the log file useful.
+        log.LogDebug("Screen event: {Event}", isScreenOff ? "ScreenOff" : "UserPresent");
 
         // Forward to the long-lived foreground service so the (potentially slow) wallpaper
         // work runs outside this BroadcastReceiver's ~10s execution limit. The receiver

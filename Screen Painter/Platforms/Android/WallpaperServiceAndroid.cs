@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
 using Android.Graphics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Maui.ApplicationModel;
 using Screen_Painter.Models;
 
@@ -15,6 +16,12 @@ namespace Screen_Painter.Platforms.Android;
 public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 {
     private static readonly SemaphoreSlim WallpaperSemaphore = new(1, 1);
+    private readonly ILogger<WallpaperServiceAndroid> _logger;
+
+    public WallpaperServiceAndroid(ILogger<WallpaperServiceAndroid> logger)
+    {
+        _logger = logger;
+    }
 
     public async Task<bool> ApplyWallpaperAsync(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool skipPostApplyDelay = false, bool isUserInitiated = false)
     {
@@ -41,7 +48,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return taskResult;
     }
 
-    private static bool ApplyWallpaperInternal(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool isUserInitiated)
+    private bool ApplyWallpaperInternal(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool isUserInitiated)
     {
         try
         {
@@ -74,7 +81,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid Error]: {ex.Message}");
+            _logger.LogError(ex, "Wallpaper apply failed for {Target}", targetScreen);
 
             // Only an explicit user action may open the system chooser. A background rotation must
             // fail quietly instead of dropping a window on top of whatever the user is doing.
@@ -115,7 +122,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return natural;
     }
 
-    private static bool SetWallpaperOnManager(WallpaperManager wallpaperManager, Bitmap bitmap, TargetScreen targetScreen)
+    private bool SetWallpaperOnManager(WallpaperManager wallpaperManager, Bitmap bitmap, TargetScreen targetScreen)
     {
 #pragma warning disable CA1416
         if (!OperatingSystem.IsAndroidVersionAtLeast(24))
@@ -129,7 +136,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid] SetBitmap failed: {ex.Message}");
+                _logger.LogWarning(ex, "SetBitmap failed on API < 24 (no per-target flags available)");
                 return false;
             }
         }
@@ -153,8 +160,8 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
                     }
                     catch (Exception ex)
                     {
-                        System.Diagnostics.Debug.WriteLine(
-                            $"[WallpaperServiceAndroid] Combined set failed ({ex.Message}); trying each screen");
+                        _logger.LogWarning(
+                            ex, "Combined System|Lock SetBitmap failed; trying each screen separately");
 
                         bool system = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
                         bool lockScreen = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.Lock);
@@ -170,14 +177,13 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             // Deliberately no unflagged SetBitmap fallback: that call overwrites BOTH screens, so a
             // failure to set one screen would silently replace the other one too. Reporting the
             // failure is honest; overwriting a wallpaper the user chose is not.
-            System.Diagnostics.Debug.WriteLine(
-                $"[WallpaperServiceAndroid] Flagged SetBitmap failed for {targetScreen}: {ex.Message}");
+            _logger.LogWarning(ex, "Flagged SetBitmap failed for {Target}", targetScreen);
             return false;
         }
 #pragma warning restore CA1416
     }
 
-    private static bool TrySetFlagged(WallpaperManager wallpaperManager, Bitmap bitmap, WallpaperManagerFlags flags)
+    private bool TrySetFlagged(WallpaperManager wallpaperManager, Bitmap bitmap, WallpaperManagerFlags flags)
     {
         try
         {
@@ -186,8 +192,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine(
-                $"[WallpaperServiceAndroid] SetBitmap({flags}) failed: {ex.Message}");
+            _logger.LogWarning(ex, "SetBitmap({Flags}) failed", flags);
             return false;
         }
     }
@@ -197,7 +202,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     /// an activity from a background rotation pops a window over whatever the user was doing (or is
     /// silently blocked), which is why it is no longer a fallback for the automatic path.
     /// </summary>
-    private static void TryFallbackWallpaperChooser()
+    private void TryFallbackWallpaperChooser()
     {
         try
         {
@@ -205,7 +210,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             if (activity == null)
             {
                 // No foreground activity: there is nobody to show a chooser to.
-                System.Diagnostics.Debug.WriteLine("[WallpaperServiceAndroid] Chooser fallback skipped — app is not in the foreground");
+                _logger.LogDebug("Wallpaper chooser fallback skipped — app is not in the foreground");
                 return;
             }
 
@@ -215,7 +220,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid] Chooser fallback failed: {ex.Message}");
+            _logger.LogWarning(ex, "Wallpaper chooser fallback failed");
         }
     }
 
@@ -240,7 +245,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return inSampleSize;
     }
 
-    private static Bitmap? DecodeBitmapWithSubsampling(Context context, string imagePath, int reqWidth, int reqHeight)
+    private Bitmap? DecodeBitmapWithSubsampling(Context context, string imagePath, int reqWidth, int reqHeight)
     {
         try
         {
@@ -278,13 +283,14 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
                 return decoded == null ? null : ImageOrientation.Apply(decoded, orientation);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not decode the wallpaper image");
             return null;
         }
     }
 
-    private static Stream? OpenStream(Context context, string imagePath)
+    private Stream? OpenStream(Context context, string imagePath)
     {
         try
         {
@@ -302,8 +308,9 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
                 return File.OpenRead(imagePath);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogDebug(ex, "Could not open the wallpaper image stream");
         }
 
         return null;

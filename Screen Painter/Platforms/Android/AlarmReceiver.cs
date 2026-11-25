@@ -6,7 +6,7 @@ using Android.Content;
 using Android.OS;
 using AndroidX.Core.App;
 using Microsoft.Extensions.Logging;
-using Screen_Painter.Services.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Services.Scheduling;
 
 namespace Screen_Painter.Platforms.Android;
@@ -138,8 +138,10 @@ public class AlarmReceiver : BroadcastReceiver
         {
             return Microsoft.Maui.Storage.Preferences.Default.Get(FailureCountKey, 0);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            // Best effort: an unreadable preference only means the counter restarts at zero.
+            GetLogger().LogDebug(ex, "Could not read the watchdog failure counter");
             return 0;
         }
     }
@@ -151,9 +153,10 @@ public class AlarmReceiver : BroadcastReceiver
         {
             Microsoft.Maui.Storage.Preferences.Default.Set(FailureCountKey, next);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // Storage unavailable: the in-memory count for this run still bounds the loop.
+            GetLogger().LogDebug(ex, "Could not persist the watchdog failure counter");
         }
 
         return next;
@@ -166,8 +169,9 @@ public class AlarmReceiver : BroadcastReceiver
             if (GetFailureCount() != 0)
                 Microsoft.Maui.Storage.Preferences.Default.Remove(FailureCountKey);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            GetLogger().LogDebug(ex, "Could not reset the watchdog failure counter");
         }
     }
 
@@ -226,9 +230,11 @@ public class AlarmReceiver : BroadcastReceiver
             var collections = await scheduler.GetAllCollectionsAsync();
             return collections.Any(c => c.IsEnabled);
         }
-        catch
+        catch (Exception ex)
         {
-            return true; // fail-safe: error checking, assume yes
+            // Fail-safe: error checking, assume yes — but leave a trace of why.
+            GetLogger().LogWarning(ex, "Could not check for enabled collections — assuming enabled");
+            return true;
         }
     }
 

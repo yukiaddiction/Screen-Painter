@@ -5,20 +5,9 @@ namespace Screen_Painter.Models;
 
 public class CloudAccount : CredentialedEntity, IEquatable<CloudAccount>
 {
-    [JsonPropertyName("id")]
-    public new string Id { get => base.Id; set => base.Id = value; }
-
-    [JsonPropertyName("name")]
-    public new string Name { get => base.Name; set => base.Name = value; }
-
-    [JsonPropertyName("type")]
-    public new StorageType Type { get => base.Type; set => base.Type = value; }
-
-    [JsonPropertyName("encryptedUsername")]
-    public new string EncryptedUsername { get => base.EncryptedUsername; set => base.EncryptedUsername = value; }
-
-    [JsonPropertyName("encryptedPasswordOrToken")]
-    public new string EncryptedPasswordOrToken { get => base.EncryptedPasswordOrToken; set => base.EncryptedPasswordOrToken = value; }
+    // The shared fields are deliberately not redeclared here with `new`: CredentialedEntity already
+    // carries the [JsonPropertyName] attributes, so a redeclaration only duplicated the on-disk
+    // contract and hid the base members for nothing.
 
     [JsonPropertyName("serverUrl")]
     public string ServerUrl { get; set; } = string.Empty;

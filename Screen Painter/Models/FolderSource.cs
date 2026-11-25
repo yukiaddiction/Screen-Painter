@@ -5,21 +5,8 @@ namespace Screen_Painter.Models;
 
 public class FolderSource : CredentialedEntity, IEquatable<FolderSource>
 {
-    [JsonPropertyName("id")]
-    public new string Id { get => base.Id; set => base.Id = value; }
-
-    [JsonPropertyName("name")]
-    public new string Name { get => base.Name; set => base.Name = value; }
-
-    [JsonPropertyName("type")]
-    public new StorageType Type { get => base.Type; set => base.Type = value; }
-
-    [JsonPropertyName("encryptedUsername")]
-    public new string EncryptedUsername { get => base.EncryptedUsername; set => base.EncryptedUsername = value; }
-
-    [JsonPropertyName("encryptedPasswordOrToken")]
-    public new string EncryptedPasswordOrToken { get => base.EncryptedPasswordOrToken; set => base.EncryptedPasswordOrToken = value; }
-
+    // Same as CloudAccount: the shared fields and their [JsonPropertyName] attributes already live
+    // on CredentialedEntity, so the `new` copies are gone.
     [JsonPropertyName("pathOrUrl")]
     public string PathOrUrl { get; set; } = string.Empty;
 

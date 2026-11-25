@@ -3,8 +3,8 @@ using System;
 using Android.App;
 using Android.Content;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Services;
-using Screen_Painter.Services.Logging;
 
 namespace Screen_Painter.Platforms.Android;
 
@@ -21,7 +21,8 @@ public class HomeKeyReceiver : BroadcastReceiver
         if (reason != "homekey") return;
 
         var log = GetLogger();
-        log.LogInformation("Home key pressed — forwarding to foreground service");
+        // High-frequency event (every press of Home): Debug keeps the log file useful.
+        log.LogDebug("Home key pressed — forwarding to foreground service");
 
         if (!WallpaperForegroundService.NotifyHomeKeyEvent())
         {

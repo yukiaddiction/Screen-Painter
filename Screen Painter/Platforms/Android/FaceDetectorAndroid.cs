@@ -6,6 +6,7 @@ using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.Graphics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Maui.ApplicationModel;
 using Screen_Painter.Services.Imaging;
 using MpBaseOptions = MediaPipe.Tasks.Core.BaseOptions;
@@ -32,6 +33,7 @@ namespace Screen_Painter.Platforms.Android;
 [SupportedOSPlatform("android")]
 public class FaceDetectorAndroid : IFaceDetector
 {
+    private readonly ILogger<FaceDetectorAndroid> _logger;
     private readonly object _initLock = new();
 
     /// <summary>
@@ -50,6 +52,11 @@ public class FaceDetectorAndroid : IFaceDetector
     private MpFaceDetector? _detector;
     private bool _initFailed;
     private float _configuredConfidence = -1f;
+
+    public FaceDetectorAndroid(ILogger<FaceDetectorAndroid> logger)
+    {
+        _logger = logger;
+    }
 
     public async Task<FaceDetectionResult?> DetectAsync(
         string imagePath,
@@ -254,7 +261,7 @@ public class FaceDetectorAndroid : IFaceDetector
             {
                 // Most likely the model asset is missing from the APK. Fail once and keep failing
                 // quietly: auto-framing then degrades to the user's existing manual framing.
-                System.Diagnostics.Debug.WriteLine($"[FaceDetectorAndroid] init failed: {ex}");
+                _logger.LogWarning(ex, "Face detector initialisation failed — auto-framing falls back to manual framing");
                 _initFailed = true;
                 _initFailedAtUtc = DateTime.UtcNow;
                 _detector = null;
@@ -263,7 +270,7 @@ public class FaceDetectorAndroid : IFaceDetector
         }
     }
 
-    private static (int width, int height) ReadImageSize(global::Android.Content.Context context, string imagePath)
+    private (int width, int height) ReadImageSize(global::Android.Content.Context context, string imagePath)
     {
         try
         {
@@ -282,8 +289,9 @@ public class FaceDetectorAndroid : IFaceDetector
 
             return ImageOrientation.RotateSize(options.OutWidth, options.OutHeight, orientation);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not read the image size for face detection");
             return (0, 0);
         }
     }
@@ -293,7 +301,7 @@ public class FaceDetectorAndroid : IFaceDetector
     /// BitmapFactory's inSampleSize. Detection does not need full resolution, and this is what keeps
     /// inference memory-bounded on a very large photo.
     /// </summary>
-    private static Bitmap? DecodeBounded(
+    private Bitmap? DecodeBounded(
         global::Android.Content.Context context,
         string imagePath,
         int width,
@@ -332,13 +340,14 @@ public class FaceDetectorAndroid : IFaceDetector
             using var exifStream = OpenStream(context, imagePath);
             return ImageOrientation.Apply(decoded, ImageOrientation.Read(exifStream));
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Could not decode the image for face detection");
             return null;
         }
     }
 
-    private static Stream? OpenStream(global::Android.Content.Context context, string imagePath)
+    private Stream? OpenStream(global::Android.Content.Context context, string imagePath)
     {
         try
         {
@@ -352,8 +361,9 @@ public class FaceDetectorAndroid : IFaceDetector
             if (File.Exists(imagePath))
                 return File.OpenRead(imagePath);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogDebug(ex, "Could not open the image stream for face detection");
         }
 
         return null;

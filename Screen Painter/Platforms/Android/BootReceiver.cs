@@ -3,7 +3,7 @@ using Android.App;
 using Android.Content;
 using Android.OS;
 using Microsoft.Extensions.Logging;
-using Screen_Painter.Services.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Services.Scheduling;
 using System.Linq;
 
