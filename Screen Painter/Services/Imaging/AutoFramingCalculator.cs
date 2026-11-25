@@ -177,7 +177,12 @@ public static class AutoFramingCalculator
         double marginRatio,
         double centred)
     {
-        double coverageMin = target - scaled;
+        // How much of the picture hangs over the surface, as a negative offset. Floating-point
+        // multiplication can land the scaled picture one representable step short of the surface
+        // (562 * 2400/562 == 2399.9999999999995), which made this a *positive* sliver and turned
+        // Math.Clamp(offset, coverageMin, 0.0) into a throw: "min > max". The sliver is geometry
+        // noise, not a crop that could be given back, so it is never a valid lower bound.
+        double coverageMin = Math.Min(0.0, target - scaled);
         double margin = Math.Max(0.0, marginRatio) * target;
 
         if (farPx - nearPx > target - (2 * margin))

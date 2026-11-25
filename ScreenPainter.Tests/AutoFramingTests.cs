@@ -52,6 +52,26 @@ public class AutoFramingTests
     }
 
     [Fact]
+    public void AFillThatLandsOneUlpShortOfTheSurface_DoesNotThrow()
+    {
+        // The defect: 562 * (2400 / 562) is 2399.9999999999995, so "how much picture hangs over
+        // the surface" came out as +4.547e-13 instead of <= 0. Math.Clamp(x, 4.5e-13, 0.0) throws
+        // "'4.547473508864641E-13' cannot be greater than 0." — the exception that failed
+        // auto-framing 102 times in the device logs, silently falling back to manual framing.
+        var config = Compute(640, 562, new[] { Face(0.40, 0.30, 0.20, 0.15) });
+
+        Assert.NotNull(config);
+
+        var (scale, dx, dy) = Placement(640, 562, ScreenW, ScreenH, config!);
+
+        // The picture must still cover the surface: a pan may not invent a black band.
+        Assert.True(dx <= 1e-9, $"left edge would show (dx={dx:R})");
+        Assert.True(dy <= 1e-9, $"top edge would show (dy={dy:R})");
+        Assert.True(dx + (640 * scale) >= ScreenW - 1e-6, "right edge would show");
+        Assert.True(dy + (562 * scale) >= ScreenH - 1e-6, "bottom edge would show");
+    }
+
+    [Fact]
     public void TwoComparableFaces_AreBothPartOfTheSubjectGroup()
     {
         // Two characters standing together. Framing from the largest face alone would crop onto
