@@ -50,6 +50,7 @@
     <Compile Include="..\Screen Painter\Services\JsonFileRepository.cs" />
     <Compile Include="..\Screen Painter\Services\Security\ISecureStorageFacade.cs" />
     <Compile Include="..\Screen Painter\Services\Security\SecureKeyStore.cs" />
+    <Compile Include="..\Screen Painter\Services\Logging\LogFileOrder.cs" />
   </ItemGroup>
 
 </Project>

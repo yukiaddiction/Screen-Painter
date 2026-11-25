@@ -103,20 +103,12 @@ public class LogService
     private static string[] GetSortedLogFiles(string logDir)
     {
         var files = Directory.GetFiles(logDir, "app*.log");
-        Array.Sort(files, (a, b) =>
-        {
-            var aNum = ExtractNumber(Path.GetFileNameWithoutExtension(a));
-            var bNum = ExtractNumber(Path.GetFileNameWithoutExtension(b));
-            return aNum.CompareTo(bNum);
-        });
-        return files;
-    }
 
-    private static int ExtractNumber(string name)
-    {
-        if (name == "app") return 0;
-        var numPart = name.Replace("app.", "");
-        return int.TryParse(numPart, out var n) ? n : 999;
+        // Oldest first: app.3.log, app.2.log, app.1.log, app.log. The rotation moves app.log to
+        // app.1.log, so ascending suffix order put the newest lines first and made the tail the
+        // oldest content on disk.
+        LogFileOrder.SortOldestFirst(files);
+        return files;
     }
 
     private static string RetentionText()
