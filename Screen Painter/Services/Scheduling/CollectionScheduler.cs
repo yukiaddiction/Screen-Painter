@@ -79,23 +79,16 @@ public class CollectionScheduler : JsonFileRepository, ICollectionScheduler
     {
         var collections = await GetAllCollectionsAsync();
         var now = DateTime.Now;
-        var currentTime = now.TimeOfDay;
-        var currentDay = now.DayOfWeek;
 
         return collections.FirstOrDefault(c =>
         {
             if (!c.IsEnabled) return false;
             if (c.Target != TargetScreen.Both && c.Target != target) return false;
-            if (!c.IsScheduleEnabled) return true;
 
-            bool dayMatches = c.ScheduleDays == null || c.ScheduleDays.Count == 0 || c.ScheduleDays.Contains(currentDay);
-            return dayMatches && IsTimeWithinSchedule(currentTime, c.ScheduleStartTime, c.ScheduleEndTime);
+            // One rule for day, time-of-day and overnight windows, shared with the unit tests.
+            return SchedulePolicy.IsWithinSchedule(
+                c.IsScheduleEnabled, c.ScheduleDays, c.ScheduleStartTime, c.ScheduleEndTime, now);
         });
-    }
-
-    internal static bool IsTimeWithinSchedule(TimeSpan current, TimeSpan start, TimeSpan end)
-    {
-        return SchedulePolicy.IsTimeWithinSchedule(current, start, end);
     }
 
     private void InvalidateCache(List<WallpaperCollection> updated)
