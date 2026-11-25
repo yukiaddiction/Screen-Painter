@@ -33,7 +33,10 @@ public class WallpaperActionService : IWallpaperActionService
             return WallpaperApplyOutcome.NoImage;
 
         var framing = await _framingOverrides.ResolveFramingAsync(collection, imageIdentifier);
-        bool applied = await _wallpaperService.ApplyWallpaperAsync(imageIdentifier, collection.Target, framing);
+        // isUserInitiated: this path always comes from a tap, so the system chooser fallback is
+        // allowed should the direct apply fail.
+        bool applied = await _wallpaperService.ApplyWallpaperAsync(
+            imageIdentifier, collection.Target, framing, isUserInitiated: true);
 
         if (!applied)
         {

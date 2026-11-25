@@ -16,7 +16,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 {
     private static readonly SemaphoreSlim WallpaperSemaphore = new(1, 1);
 
-    public async Task<bool> ApplyWallpaperAsync(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool skipPostApplyDelay = false)
+    public async Task<bool> ApplyWallpaperAsync(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool skipPostApplyDelay = false, bool isUserInitiated = false)
     {
         if (string.IsNullOrEmpty(imagePath))
             return false;
@@ -26,7 +26,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         await WallpaperSemaphore.WaitAsync();
         try
         {
-            taskResult = await Task.Run(() => ApplyWallpaperInternal(imagePath, targetScreen, framingConfig));
+            taskResult = await Task.Run(() => ApplyWallpaperInternal(imagePath, targetScreen, framingConfig, isUserInitiated));
         }
         finally
         {
@@ -41,11 +41,15 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return taskResult;
     }
 
-    private static bool ApplyWallpaperInternal(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig)
+    private static bool ApplyWallpaperInternal(string imagePath, TargetScreen targetScreen, ImageFramingConfig framingConfig, bool isUserInitiated)
     {
         try
         {
-            var context = Platform.CurrentActivity ?? global::Android.App.Application.Context;
+            // Application.Context, not the current activity: this runs on a background thread and
+            // is called by the foreground service. Holding an activity reference from there is how
+            // the logcat "JNI ERROR: invalid global reference" appeared when the activity was
+            // destroyed mid-apply.
+            var context = global::Android.App.Application.Context;
             var wallpaperManager = WallpaperManager.GetInstance(context);
             if (wallpaperManager == null)
                 return false;
@@ -63,15 +67,20 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 
             using var framedBitmap = ApplyDeviceFullScreenFraming(originalBitmap, framingConfig, screenWidth, screenHeight);
 
-            SetWallpaperOnManager(wallpaperManager, framedBitmap, targetScreen);
-            BroadcastWallpaperChanged(context);
+            if (!SetWallpaperOnManager(wallpaperManager, framedBitmap, targetScreen))
+                return false;
 
             return true;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid Error]: {ex.Message}");
-            TryFallbackWallpaperChooser();
+
+            // Only an explicit user action may open the system chooser. A background rotation must
+            // fail quietly instead of dropping a window on top of whatever the user is doing.
+            if (isUserInitiated)
+                TryFallbackWallpaperChooser();
+
             return false;
         }
     }
@@ -106,72 +115,107 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return natural;
     }
 
-    private static void SetWallpaperOnManager(WallpaperManager wallpaperManager, Bitmap bitmap, TargetScreen targetScreen)
+    private static bool SetWallpaperOnManager(WallpaperManager wallpaperManager, Bitmap bitmap, TargetScreen targetScreen)
     {
 #pragma warning disable CA1416
-        if (OperatingSystem.IsAndroidVersionAtLeast(24))
+        if (!OperatingSystem.IsAndroidVersionAtLeast(24))
+        {
+            // Below API 24 there are no per-target flags; the unflagged call is the only one that
+            // exists and it sets both screens. Callers asking for a single screen cannot be honoured.
+            try
+            {
+                wallpaperManager.SetBitmap(bitmap);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid] SetBitmap failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        try
         {
             switch (targetScreen)
             {
                 case TargetScreen.Home:
-                    try { wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System); }
-                    catch { wallpaperManager.SetBitmap(bitmap); }
-                    break;
+                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System);
+                    return true;
                 case TargetScreen.Lock:
-                    try { wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.Lock); }
-                    catch { wallpaperManager.SetBitmap(bitmap); }
-                    break;
+                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.Lock);
+                    return true;
                 case TargetScreen.Both:
                     try
                     {
-                        wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System | WallpaperManagerFlags.Lock);
+                        wallpaperManager.SetBitmap(bitmap, null, true,
+                            WallpaperManagerFlags.System | WallpaperManagerFlags.Lock);
+                        return true;
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        try { wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.Lock); } catch { }
-                        try { wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System); } catch { }
-                        try { wallpaperManager.SetBitmap(bitmap); } catch { }
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[WallpaperServiceAndroid] Combined set failed ({ex.Message}); trying each screen");
+
+                        bool system = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
+                        bool lockScreen = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.Lock);
+                        return system && lockScreen;
                     }
-                    break;
                 default:
-                    try { wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System); }
-                    catch { wallpaperManager.SetBitmap(bitmap); }
-                    break;
+                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System);
+                    return true;
             }
         }
-        else
+        catch (Exception ex)
         {
-            wallpaperManager.SetBitmap(bitmap);
+            // Deliberately no unflagged SetBitmap fallback: that call overwrites BOTH screens, so a
+            // failure to set one screen would silently replace the other one too. Reporting the
+            // failure is honest; overwriting a wallpaper the user chose is not.
+            System.Diagnostics.Debug.WriteLine(
+                $"[WallpaperServiceAndroid] Flagged SetBitmap failed for {targetScreen}: {ex.Message}");
+            return false;
         }
 #pragma warning restore CA1416
     }
 
-    private static void BroadcastWallpaperChanged(Context context)
+    private static bool TrySetFlagged(WallpaperManager wallpaperManager, Bitmap bitmap, WallpaperManagerFlags flags)
     {
         try
         {
-#pragma warning disable CS0618
-            var changeIntent = new Intent(Intent.ActionWallpaperChanged);
-#pragma warning restore CS0618
-            changeIntent.AddFlags(ActivityFlags.NewTask);
-            context.SendBroadcast(changeIntent);
+            wallpaperManager.SetBitmap(bitmap, null, true, flags);
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine(
+                $"[WallpaperServiceAndroid] SetBitmap({flags}) failed: {ex.Message}");
+            return false;
         }
     }
 
+    /// <summary>
+    /// Opens the system wallpaper chooser. Only ever called for an explicit user action: starting
+    /// an activity from a background rotation pops a window over whatever the user was doing (or is
+    /// silently blocked), which is why it is no longer a fallback for the automatic path.
+    /// </summary>
     private static void TryFallbackWallpaperChooser()
     {
         try
         {
-            var ctx = Platform.CurrentActivity ?? global::Android.App.Application.Context;
+            var activity = Platform.CurrentActivity;
+            if (activity == null)
+            {
+                // No foreground activity: there is nobody to show a chooser to.
+                System.Diagnostics.Debug.WriteLine("[WallpaperServiceAndroid] Chooser fallback skipped — app is not in the foreground");
+                return;
+            }
+
             var intent = new Intent(Intent.ActionSetWallpaper);
             intent.AddFlags(ActivityFlags.NewTask);
-            ctx.StartActivity(Intent.CreateChooser(intent, "Set Wallpaper via Screen Painter"));
+            activity.StartActivity(Intent.CreateChooser(intent, "Set Wallpaper via Screen Painter"));
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine($"[WallpaperServiceAndroid] Chooser fallback failed: {ex.Message}");
         }
     }
 

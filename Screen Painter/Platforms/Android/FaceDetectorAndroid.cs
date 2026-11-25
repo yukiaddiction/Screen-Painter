@@ -54,7 +54,9 @@ public class FaceDetectorAndroid : IFaceDetector
         AutoFramingOptions options,
         CancellationToken cancellationToken)
     {
-        var context = Platform.CurrentActivity ?? global::Android.App.Application.Context;
+        // Application.Context: detection runs on a background thread owned by the rotation service,
+        // and an activity reference there outlives the activity that created it.
+        var context = global::Android.App.Application.Context;
         if (context == null)
             return null;
 
