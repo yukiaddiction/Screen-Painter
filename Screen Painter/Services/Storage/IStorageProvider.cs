@@ -11,5 +11,5 @@ public interface IStorageProvider
     StorageType SupportedType { get; }
     Task<List<string>> ListImageIdentifiersAsync(FolderSource folderSource, CancellationToken ct = default);
     Task<List<string>> ListSubfoldersAsync(FolderSource folderSource, string currentPath);
-    Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier);
+    Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier, CancellationToken ct = default);
 }

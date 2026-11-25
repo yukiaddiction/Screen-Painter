@@ -143,10 +143,12 @@ public class OAuthStorageProvider : IStorageProvider
         return Task.FromResult(result);
     }
 
-    public async Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier)
+    public async Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier, CancellationToken ct = default)
     {
         try
         {
+            ct.ThrowIfCancellationRequested();
+
             var allowedOrigin = OAuthHostPolicy.GetAllowedOrigin(folderSource.PathOrUrl);
 
             // The identifier came from a listing, so its host is server-chosen. Sending the token
@@ -169,11 +171,11 @@ public class OAuthStorageProvider : IStorageProvider
             // bytes must be buffered while the response is still alive. Returning
             // response.Content's stream handed back a stream that this method's own
             // `using` disposed on exit, so every OAuth image download failed on first read.
-            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
 
             if (response.IsSuccessStatusCode)
             {
-                var bytes = await ReadBoundedAsync(response.Content, MaxDownloadBytes);
+                var bytes = await ReadBoundedAsync(response.Content, MaxDownloadBytes, ct);
                 if (bytes is null)
                 {
                     _logger.LogWarning("OAuth download exceeded the {Limit} byte ceiling — {Url}", MaxDownloadBytes, imageIdentifier);
@@ -195,6 +197,10 @@ public class OAuthStorageProvider : IStorageProvider
                 _logger.LogWarning("OAuth download failed — HTTP {Status} — {Url}", (int)response.StatusCode, imageIdentifier);
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "OAuth image download failed for {Url}.", imageIdentifier);
@@ -208,13 +214,13 @@ public class OAuthStorageProvider : IStorageProvider
     /// server sends more. The declared Content-Length is not trusted, so the ceiling is enforced
     /// while reading rather than checked once up front.
     /// </summary>
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, long maxBytes)
+    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken ct)
     {
-        await using var source = await content.ReadAsStreamAsync().ConfigureAwait(false);
+        await using var source = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int read;
-        while ((read = await source.ReadAsync(chunk).ConfigureAwait(false)) > 0)
+        while ((read = await source.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
         {
             if (buffer.Length + read > maxBytes)
                 return null;

@@ -76,6 +76,14 @@ public class WebDavStorageProvider : IStorageProvider
     private const int MaxConcurrentPerServer = 3;
     private const int MaxTrackedServers = 16;
 
+    /// <summary>
+    /// How many times a download request that produced no response is repeated. Kept small and
+    /// deliberately separate from <see cref="AppConstants.MaxHttpRedirects"/>: a redirect and a
+    /// dropped connection are different failures and must not spend one shared budget.
+    /// </summary>
+    private const int MaxTransientRetries = 2;
+    private const int RetryBackoffMs = 750;
+
     private static SemaphoreSlim GetServerSemaphore(string url)
     {
         var uri = new Uri(url);
@@ -190,7 +198,7 @@ public class WebDavStorageProvider : IStorageProvider
 
         try
         {
-            var (response, contentString, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, WebDavHrefPolicy.GetOrigin(normalizedUrl), username, password);
+            var (response, contentString, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, WebDavHrefPolicy.GetOrigin(normalizedUrl), username, password, CancellationToken.None);
             using (response)
             {
                 result.StatusCode = (int)response.StatusCode;
@@ -253,7 +261,7 @@ public class WebDavStorageProvider : IStorageProvider
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
             string normalizedUrl = NormalizeWebDavUrl(folderSource.PathOrUrl);
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
 
             sb.AppendLine($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
             sb.AppendLine($"Final Resolved URL: {finalUrl}");
@@ -357,10 +365,11 @@ public class WebDavStorageProvider : IStorageProvider
         string targetUrl,
         Uri? accountOrigin,
         string username,
-        string password)
+        string password,
+        CancellationToken ct)
     {
         var semaphore = GetServerSemaphore(targetUrl);
-        await semaphore.WaitAsync();
+        await semaphore.WaitAsync(ct);
         try
         {
             string currentUrl = targetUrl;
@@ -368,7 +377,9 @@ public class WebDavStorageProvider : IStorageProvider
 
             for (int i = 0; i < maxRedirects; i++)
             {
-                HttpResponseMessage? response = null;
+                ct.ThrowIfCancellationRequested();
+
+                HttpResponseMessage response;
                 try
                 {
                     var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), currentUrl);
@@ -380,20 +391,18 @@ public class WebDavStorageProvider : IStorageProvider
                     if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(request, username, password);
 
-                    response = await HttpClient.SendAsync(request);
+                    response = await HttpClient.SendAsync(request, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[WebDav Propfind Bodied Error]: {ex.Message}. Falling back to bodyless PROPFIND.");
-
-                    var bodylessRequest = new HttpRequestMessage(new HttpMethod("PROPFIND"), currentUrl);
-                    bodylessRequest.Headers.Add("Depth", "1");
-
-                    if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
-                        AddBasicAuth(bodylessRequest, username, password);
-
-                    response?.Dispose();
-                    response = await HttpClient.SendAsync(bodylessRequest);
+                    // A transport failure or timeout is reported, never replayed bodyless. Silently
+                    // retrying without the body turned a dead connection into "the server disliked
+                    // the XML", and the server may already have acted on the first request.
+                    throw new HttpRequestException($"WebDAV PROPFIND failed — {ex.GetType().Name}: {ex.Message}", ex);
                 }
 
                 // Handle manual redirect to preserve Basic Auth header
@@ -420,23 +429,24 @@ public class WebDavStorageProvider : IStorageProvider
                     }
                 }
 
-                // Fallback for servers picky about XML body
+                // Only a server rejecting the XML body gets a bodyless retry. 405 means PROPFIND
+                // itself is not allowed, where the missing body is not what failed.
                 if (response.StatusCode == HttpStatusCode.BadRequest ||
-                    response.StatusCode == HttpStatusCode.MethodNotAllowed ||
                     response.StatusCode == HttpStatusCode.UnsupportedMediaType)
                 {
+                    response.Dispose();
+
                     var bodylessRequest = new HttpRequestMessage(new HttpMethod("PROPFIND"), currentUrl);
                     bodylessRequest.Headers.Add("Depth", "1");
                     if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(bodylessRequest, username, password);
 
-                    var bodylessResponse = await HttpClient.SendAsync(bodylessRequest);
-                    var bodylessContent = await bodylessResponse.Content.ReadAsStringAsync();
-                    response.Dispose();
+                    var bodylessResponse = await HttpClient.SendAsync(bodylessRequest, ct);
+                    var bodylessContent = await bodylessResponse.Content.ReadAsStringAsync(ct);
                     return (bodylessResponse, bodylessContent, currentUrl);
                 }
 
-                var contentString = await response.Content.ReadAsStringAsync();
+                var contentString = await response.Content.ReadAsStringAsync(ct);
                 return (response, contentString, currentUrl);
             }
 
@@ -467,7 +477,11 @@ public class WebDavStorageProvider : IStorageProvider
         ExceptionDispatchInfo? failure = null;
         try
         {
-            await ScanWebDavDirectoryRecursiveAsync(folderSource, NormalizeWebDavUrl(folderSource.PathOrUrl), result, visited, resultSet, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password);
+            await ScanWebDavDirectoryRecursiveAsync(folderSource, NormalizeWebDavUrl(folderSource.PathOrUrl), result, visited, resultSet, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -503,7 +517,7 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, ct);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -579,7 +593,8 @@ public class WebDavStorageProvider : IStorageProvider
         int currentDepth,
         int maxDepth,
         string username,
-        string password)
+        string password,
+        CancellationToken ct)
     {
         if (currentDepth > maxDepth || visitedUrls.Contains(currentUrl))
             return;
@@ -589,7 +604,7 @@ public class WebDavStorageProvider : IStorageProvider
         ExceptionDispatchInfo? scanFailure = null;
         try
         {
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, GetAccountOrigin(folderSource), username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, GetAccountOrigin(folderSource), username, password, ct);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -652,8 +667,12 @@ public class WebDavStorageProvider : IStorageProvider
 
             foreach (var subUrl in subfolderUrls)
             {
-                await ScanWebDavDirectoryRecursiveAsync(folderSource, subUrl, resultList, visitedUrls, resultSet, currentDepth + 1, maxDepth, username, password);
+                await ScanWebDavDirectoryRecursiveAsync(folderSource, subUrl, resultList, visitedUrls, resultSet, currentDepth + 1, maxDepth, username, password, ct);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -680,7 +699,7 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -720,12 +739,35 @@ public class WebDavStorageProvider : IStorageProvider
         return result;
     }
 
-    public async Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier)
+    public async Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier, CancellationToken ct = default)
     {
         var semaphore = GetServerSemaphore(imageIdentifier);
-        await semaphore.WaitAsync();
+        await semaphore.WaitAsync(ct);
+
+        // True while this method owns a slot on the per-server semaphore. Ownership moves to the
+        // returned stream once the body starts, and is given up around a retry backoff so another
+        // download to the same server is not stuck behind a request that is not even on the wire.
+        bool semaphoreHeld = true;
+
+        async Task BackoffAsync()
+        {
+            semaphore.Release();
+            semaphoreHeld = false;
+            try
+            {
+                await Task.Delay(RetryBackoffMs, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                await semaphore.WaitAsync(ct).ConfigureAwait(false);
+                semaphoreHeld = true;
+            }
+        }
+
         try
         {
+            ct.ThrowIfCancellationRequested();
+
             var accountOrigin = GetAccountOrigin(folderSource);
 
             // The identifier came from a listing, so its host is server-chosen. Fetching a foreign
@@ -741,27 +783,47 @@ public class WebDavStorageProvider : IStorageProvider
 
             string currentUrl = imageIdentifier;
             int maxRedirects = AppConstants.MaxHttpRedirects;
+            int redirects = 0;
+            int retries = 0;
 
-            for (int i = 0; i < maxRedirects; i++)
+            while (true)
             {
-                var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+                ct.ThrowIfCancellationRequested();
+
+                // A request that has been sent cannot be sent again, so every attempt gets a new one.
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                 // Only forward Basic auth within the account's own origin.
                 bool sameOrigin = WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl);
                 if (sameOrigin)
                     AddBasicAuth(request, username, password);
 
-                HttpResponseMessage? response;
+                HttpResponseMessage response;
                 try
                 {
-                    response = await DownloadHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                    response = await DownloadHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
-                    response = await RetryDownloadRequestAsync(request, currentUrl, sameOrigin, username, password, ex);
+                    // A request that never produced a response — a dropped pooled connection or a
+                    // timeout — is worth repeating, but only within its own small budget. Redirects
+                    // have theirs, so a redirect loop cannot eat the retries as well.
+                    if (retries >= MaxTransientRetries)
+                    {
+                        throw new HttpRequestException(
+                            $"WebDAV download failed after {retries + 1} attempt(s) — {ex.GetType().Name}: {ex.Message}", ex);
+                    }
+
+                    retries++;
+                    _logger.LogWarning(ex, "WebDAV download request failed (retry {Retry} of {Max}) — {Url} — {Type}: {Message}",
+                        retries, MaxTransientRetries, currentUrl, ex.GetType().Name, ex.Message);
+                    await BackoffAsync();
+                    continue;
                 }
 
-                if (response == null)
-                    return null;
                 if (response.StatusCode == HttpStatusCode.MovedPermanently ||
                     response.StatusCode == HttpStatusCode.Found ||
                     response.StatusCode == HttpStatusCode.SeeOther ||
@@ -770,18 +832,28 @@ public class WebDavStorageProvider : IStorageProvider
                 {
                     var loc = response.Headers.Location;
                     response.Dispose();
-                    if (loc != null)
+                    if (loc == null)
                     {
-                        currentUrl = new Uri(new Uri(currentUrl), loc).ToString();
-
-                        if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
-                        {
-                            _logger.LogWarning("Refused WebDAV redirect outside the account's origin — {Url}", currentUrl);
-                            return null;
-                        }
-
-                        continue;
+                        _logger.LogWarning("WebDAV download redirect had no Location header — {Url}", currentUrl);
+                        return null;
                     }
+
+                    if (redirects >= maxRedirects)
+                    {
+                        _logger.LogWarning("WebDAV download exceeded {Max} redirect(s) — {Url}", maxRedirects, imageIdentifier);
+                        return null;
+                    }
+
+                    redirects++;
+                    currentUrl = new Uri(new Uri(currentUrl), loc).ToString();
+
+                    if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
+                    {
+                        _logger.LogWarning("Refused WebDAV redirect outside the account's origin — {Url}", currentUrl);
+                        return null;
+                    }
+
+                    continue;
                 }
 
                 if (response.IsSuccessStatusCode)
@@ -790,8 +862,22 @@ public class WebDavStorageProvider : IStorageProvider
                     // stream releases the connection. Returning the bare content stream left the
                     // HttpResponseMessage alive for the life of the process, pinning a pooled
                     // connection per download until the server aborted it.
-                    var contentStream = await response.Content.ReadAsStreamAsync();
-                    return new DownloadResponseStream(contentStream, response);
+                    Stream contentStream;
+                    try
+                    {
+                        contentStream = await response.Content.ReadAsStreamAsync(ct);
+                    }
+                    catch
+                    {
+                        response.Dispose();
+                        throw;
+                    }
+
+                    // The body is transferred after this method returns, so the per-server slot
+                    // travels with the stream and is released when the caller disposes it.
+                    var downloadStream = new DownloadResponseStream(contentStream, response, semaphore);
+                    semaphoreHeld = false;
+                    return downloadStream;
                 }
 
                 var status = response.StatusCode;
@@ -799,8 +885,13 @@ public class WebDavStorageProvider : IStorageProvider
                 string bodySnippet = string.Empty;
                 try
                 {
-                    var body = await response.Content.ReadAsStringAsync();
+                    var body = await response.Content.ReadAsStringAsync(ct);
                     bodySnippet = SummarizeBody(body);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    response.Dispose();
+                    throw;
                 }
                 catch
                 {
@@ -811,14 +902,23 @@ public class WebDavStorageProvider : IStorageProvider
                 _logger.LogWarning("WebDAV download failed — HTTP {Status} {Reason}{Body} (url: {Url})",
                     (int)status, reason, bodySnippet, currentUrl);
 
-                if (IsRetryableStatus(status) && await DelayBeforeRetryAsync())
-                {
-                    continue;
-                }
-            }
+                if (!IsRetryableStatus(status))
+                    return null;
 
-            _logger.LogWarning("WebDAV download gave up after {Attempts} attempt(s) — {Url}",
-                maxRedirects, imageIdentifier);
+                if (retries >= MaxTransientRetries)
+                {
+                    _logger.LogWarning("WebDAV download gave up after {Attempts} attempt(s) — {Url}",
+                        retries + 1, imageIdentifier);
+                    return null;
+                }
+
+                retries++;
+                await BackoffAsync();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -829,37 +929,11 @@ public class WebDavStorageProvider : IStorageProvider
         }
         finally
         {
-            semaphore.Release();
+            if (semaphoreHeld)
+                semaphore.Release();
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// One retry for a request that never produced a response. Pooled connections are dropped by
-    /// servers while they sit idle, so the first attempt after a quiet spell can fail on a socket
-    /// that looked healthy — the retry is what makes a download survive that. A second failure is
-    /// left to the caller's handler, which reports it once.
-    /// </summary>
-    private async Task<HttpResponseMessage> RetryDownloadRequestAsync(
-        HttpRequestMessage failedRequest,
-        string currentUrl,
-        bool sameOrigin,
-        string username,
-        string password,
-        Exception firstFailure)
-    {
-        _logger.LogWarning(firstFailure, "WebDAV download request failed (will retry once) — {Url} — {Type}: {Message}",
-            currentUrl, firstFailure.GetType().Name, firstFailure.Message);
-
-        failedRequest.Dispose();
-        await Task.Delay(500).ConfigureAwait(false);
-
-        var retryRequest = new HttpRequestMessage(HttpMethod.Get, currentUrl);
-        if (sameOrigin)
-            AddBasicAuth(retryRequest, username, password);
-
-        return await DownloadHttpClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead);
     }
 
     private static bool IsRetryableStatus(HttpStatusCode status)
@@ -868,12 +942,6 @@ public class WebDavStorageProvider : IStorageProvider
         return status == HttpStatusCode.RequestTimeout ||
                code == 429 ||
                code >= 500;
-    }
-
-    private static async Task<bool> DelayBeforeRetryAsync()
-    {
-        await Task.Delay(750).ConfigureAwait(false);
-        return true;
     }
 
     /// <summary>
@@ -894,17 +962,21 @@ public class WebDavStorageProvider : IStorageProvider
 
     /// <summary>
     /// Keeps the owning response alive until the caller is finished with the body, then disposes it.
+    /// It also owns the per-server semaphore slot the download was started with: the slot must stay
+    /// held for the whole body transfer, and only this type knows when the caller is done with it.
     /// </summary>
     private sealed class DownloadResponseStream : Stream
     {
         private readonly Stream _inner;
         private readonly HttpResponseMessage _response;
+        private readonly SemaphoreSlim _semaphore;
         private bool _disposed;
 
-        public DownloadResponseStream(Stream inner, HttpResponseMessage response)
+        public DownloadResponseStream(Stream inner, HttpResponseMessage response, SemaphoreSlim semaphore)
         {
             _inner = inner;
             _response = response;
+            _semaphore = semaphore;
         }
 
         public override bool CanRead => _inner.CanRead;
@@ -933,8 +1005,17 @@ public class WebDavStorageProvider : IStorageProvider
             if (!_disposed && disposing)
             {
                 _disposed = true;
-                _inner.Dispose();
-                _response.Dispose();
+                try
+                {
+                    _inner.Dispose();
+                    _response.Dispose();
+                }
+                finally
+                {
+                    // Released even when disposal throws: a lost slot would silently shrink this
+                    // server's download concurrency for the rest of the process's life.
+                    _semaphore.Release();
+                }
             }
             base.Dispose(disposing);
         }
@@ -944,8 +1025,15 @@ public class WebDavStorageProvider : IStorageProvider
             if (!_disposed)
             {
                 _disposed = true;
-                await _inner.DisposeAsync().ConfigureAwait(false);
-                _response.Dispose();
+                try
+                {
+                    await _inner.DisposeAsync().ConfigureAwait(false);
+                    _response.Dispose();
+                }
+                finally
+                {
+                    _semaphore.Release();
+                }
             }
             await base.DisposeAsync().ConfigureAwait(false);
         }

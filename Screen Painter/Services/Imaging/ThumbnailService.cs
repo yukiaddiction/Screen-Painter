@@ -217,7 +217,7 @@ public class ThumbnailService : IThumbnailService
             var tmpPath = destPath + ".tmp";
             try
             {
-                using (var sourceStream = await provider.DownloadImageStreamAsync(folder, identifier).ConfigureAwait(false))
+                using (var sourceStream = await provider.DownloadImageStreamAsync(folder, identifier, ct).ConfigureAwait(false))
                 {
                     if (sourceStream == null)
                         return null;

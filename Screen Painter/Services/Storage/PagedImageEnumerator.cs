@@ -198,7 +198,7 @@ public class PagedImageEnumerator
 
         try
         {
-            var identifiers = await provider.ListImageIdentifiersAsync(folder).ConfigureAwait(false);
+            var identifiers = await provider.ListImageIdentifiersAsync(folder, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             foreach (var id in identifiers)
@@ -250,7 +250,10 @@ public class PagedImageEnumerator
         if (dir.Depth > AppConstants.MaxWebDavRecursionDepth)
             return;
 
-        if (!_visitedDirs.Add(dir.Url))
+        // A directory only counts as visited once its listing succeeded. Marking it up front made
+        // one failed PROPFIND permanent: the directory was skipped for the rest of the session
+        // even after the connection recovered.
+        if (_visitedDirs.Contains(dir.Url))
             return;
 
         var folder = _collection.Folders?.FirstOrDefault(f => string.Equals(f.Id, dir.FolderId, StringComparison.OrdinalIgnoreCase));
@@ -271,8 +274,13 @@ public class PagedImageEnumerator
 
         if (!listing.Success)
         {
+            // Not marked visited, so a later visit to this URL lists it again instead of treating
+            // the failed PROPFIND as a finished, empty directory.
             HasListingFailures = true;
+            return;
         }
+
+        _visitedDirs.Add(dir.Url);
 
         foreach (var image in listing.Images)
         {

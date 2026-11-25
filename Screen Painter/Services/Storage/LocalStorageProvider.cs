@@ -214,8 +214,10 @@ public class LocalStorageProvider : IStorageProvider
         return Task.FromResult(result);
     }
 
-    public Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier)
+    public Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         if (File.Exists(imageIdentifier))
         {
             return Task.FromResult<Stream?>(File.OpenRead(imageIdentifier));
