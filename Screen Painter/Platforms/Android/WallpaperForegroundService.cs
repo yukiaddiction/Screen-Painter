@@ -47,7 +47,10 @@ public class WallpaperForegroundService : Service
     private int _onVisibleCheckInProgress;
     private volatile bool _lastKnownActive = true;
     private static WallpaperForegroundService? _instance;
-    public static readonly Screen_Painter.Services.Scheduling.RotationGate Gate = new();
+    // Persisted, so a restarted service resumes each collection's cadence instead of treating it
+    // as "never rotated" and rotating again immediately.
+    public static readonly Screen_Painter.Services.Scheduling.RotationGate Gate =
+        new(new PreferencesRotationStore());
 
     public override IBinder? OnBind(Intent? intent) => null;
 
@@ -363,7 +366,7 @@ public class WallpaperForegroundService : Service
 
                 // Atomically claim the rotation window; a simultaneous screen-wake
                 // event competing for the same collection will lose the CAS and skip.
-                if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.Now))
+                if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.UtcNow))
                 {
                     cooldownSkip++;
                     continue;
@@ -372,7 +375,7 @@ public class WallpaperForegroundService : Service
                 var target = collection.Target;
                 log.LogInformation("Timer trigger: applying wallpaper — collection: {Name}, target: {Target}",
                     collection.Name, target);
-                await rotationService.RotateCollectionWallpaperAsync(collection, target, fastApply: true);
+                await RotateAndCommitAsync(rotationService, collection, target, log);
                 rotated++;
             }
 
@@ -603,10 +606,33 @@ public class WallpaperForegroundService : Service
     /// <see cref="Gate"/> so simultaneous timer + screen-wake events cannot both rotate.
     /// </summary>
     public static bool TryBeginRotation(string collectionId, double cooldownSeconds)
-        => Gate.TryBeginRotation(collectionId, cooldownSeconds, DateTime.Now);
+        => Gate.TryBeginRotation(collectionId, cooldownSeconds, DateTime.UtcNow);
 
     public static bool ShouldRotateTimerCollection(WallpaperCollection collection)
-        => Gate.ShouldRotateTimerCollection(collection, DateTime.Now);
+        => Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow);
+
+    /// <summary>
+    /// Applies a claimed rotation and commits it only when it did not throw. A claim that produced
+    /// no wallpaper is released, otherwise the collection counts as rotated and is frozen for a
+    /// whole cooldown with nothing on screen to show for it.
+    /// </summary>
+    private static async Task RotateAndCommitAsync(
+        IWallpaperRotationService rotationService,
+        WallpaperCollection collection,
+        TargetScreen target,
+        ILogger log)
+    {
+        try
+        {
+            await rotationService.RotateCollectionWallpaperAsync(collection, target, fastApply: true);
+            Gate.CommitRotation(collection.Id, DateTime.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            Gate.ReleaseClaim(collection.Id);
+            log.LogWarning(ex, "Rotation failed for collection {Name} — claim released", collection.Name);
+        }
+    }
 
     /// <summary>
     /// Entry point invoked by <see cref="ScreenAwakeReceiver"/>. Forwards the screen event to the
@@ -707,7 +733,7 @@ public class WallpaperForegroundService : Service
             }
 
             log.LogInformation("OnVisible ({Mode}): applying wallpaper — collection: {Name}, target: {Target}", mode, collection.Name, collection.Target);
-            await rotationService.RotateCollectionWallpaperAsync(collection, collection.Target, fastApply: true);
+            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
         }
     }
 
@@ -840,7 +866,7 @@ public class WallpaperForegroundService : Service
             }
 
             log.LogInformation("ScreenAwake trigger: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target);
-            await rotationService.RotateCollectionWallpaperAsync(collection, collection.Target, fastApply: true);
+            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
         }
     }
 
@@ -859,7 +885,7 @@ public class WallpaperForegroundService : Service
             {
                 log.LogInformation("ScreenAwake fail-safe: applying wallpaper — collection: {Name}, target: {Target}",
                     collection.Name, collection.Target);
-                await rotationService.RotateCollectionWallpaperAsync(collection, collection.Target, fastApply: true);
+                await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
             }
             else
             {
@@ -883,7 +909,7 @@ public class WallpaperForegroundService : Service
                 continue;
 
             log.LogInformation("Timer trigger on unlock: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target);
-            await rotationService.RotateCollectionWallpaperAsync(collection, collection.Target, fastApply: true);
+            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
         }
     }
 
