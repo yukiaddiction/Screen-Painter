@@ -33,20 +33,44 @@ namespace Screen_Painter.Platforms.Android;
 public class FaceDetectorAndroid : IFaceDetector
 {
     private readonly object _initLock = new();
+
+    /// <summary>
+    /// Serialises the whole detect-and-configure path. MediaPipe's detector object is native and
+    /// single-use: two rotations detecting at once, or a detector being closed while another
+    /// thread is inside Detect, is a native crash that no managed catch can survive.
+    /// </summary>
+    private readonly SemaphoreSlim _detectGate = new(1, 1);
+
+    /// <summary>When initialisation last failed, so the retry can be bounded rather than permanent.</summary>
+    private DateTime _initFailedAtUtc = DateTime.MinValue;
+
+    /// <summary>How long a failed initialisation is trusted before it is attempted again.</summary>
+    private static readonly TimeSpan InitRetryCooldown = TimeSpan.FromMinutes(5);
+
     private MpFaceDetector? _detector;
     private bool _initFailed;
     private float _configuredConfidence = -1f;
 
-    public Task<FaceDetectionResult?> DetectAsync(
+    public async Task<FaceDetectionResult?> DetectAsync(
         string imagePath,
         AutoFramingOptions options,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(imagePath))
-            return Task.FromResult<FaceDetectionResult?>(null);
+            return null;
 
-        // MediaPipe inference is blocking native work; keep it off the caller's thread.
-        return Task.Run(() => DetectInternal(imagePath, options, cancellationToken), cancellationToken);
+        // One detection at a time, including the create/close of the native detector it uses.
+        await _detectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // MediaPipe inference is blocking native work; keep it off the caller's thread.
+            return await Task.Run(() => DetectInternal(imagePath, options, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _detectGate.Release();
+        }
     }
 
     private FaceDetectionResult? DetectInternal(
@@ -186,7 +210,15 @@ public class FaceDetectorAndroid : IFaceDetector
                 return _detector;
 
             if (_initFailed && _detector == null)
-                return null;
+            {
+                // A failure is not necessarily permanent: an update can add the asset back, or the
+                // native library can fail once for a transient reason. Retry after a cooldown
+                // instead of disabling auto-framing for the rest of the install.
+                if (DateTime.UtcNow - _initFailedAtUtc < InitRetryCooldown)
+                    return null;
+
+                _initFailed = false;
+            }
 
             try
             {
@@ -216,6 +248,7 @@ public class FaceDetectorAndroid : IFaceDetector
                 // quietly: auto-framing then degrades to the user's existing manual framing.
                 System.Diagnostics.Debug.WriteLine($"[FaceDetectorAndroid] init failed: {ex}");
                 _initFailed = true;
+                _initFailedAtUtc = DateTime.UtcNow;
                 _detector = null;
                 return null;
             }
