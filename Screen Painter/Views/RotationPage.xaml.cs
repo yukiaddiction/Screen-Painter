@@ -117,6 +117,8 @@ public partial class RotationPage : ContentPage
                     if (confirmed)
                     {
                         _viewModel.DeleteCollectionCommand.Execute(collection);
+                        // Browse caches its list; a deleted collection must not stay on it.
+                        CollectionsPage.MarkCollectionsDirty();
                     }
                     break;
             }
@@ -126,4 +128,10 @@ public partial class RotationPage : ContentPage
             System.Diagnostics.Debug.WriteLine($"[RotationPage More Error]: {ex}");
         }
     }
+
+    /// <summary>
+    /// Creating a collection navigates straight into it, so Browse is stale by the time it shows
+    /// again. The command binding still does the work; this only records the change.
+    /// </summary>
+    private void OnAddCollectionClicked(object sender, EventArgs e) => CollectionsPage.MarkCollectionsDirty();
 }

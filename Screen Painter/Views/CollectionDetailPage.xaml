@@ -13,7 +13,8 @@
 
         <Grid Grid.Row="0" Padding="8,14,24,8" ColumnDefinitions="Auto, *" ColumnSpacing="4">
             <Button Grid.Column="0" Text="&#x2039;" Clicked="OnBackClicked"
-                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="40" Padding="0" VerticalOptions="Center" />
+                    SemanticProperties.Description="Back"
+                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="{StaticResource RoundIconButtonSize}" Padding="0" VerticalOptions="Center" />
             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
                 <Label Text="Configure" Style="{StaticResource MaterialHeaderTitle}" />
                 <Label Text="Rotation, schedule and picture sources" Style="{StaticResource MaterialHeaderSub}" />
@@ -111,7 +112,7 @@
                         <VerticalStackLayout Spacing="{StaticResource ItemSpacing}" IsVisible="{Binding CurrentCollection.IsScheduleEnabled}">
                             <Label Text="Active Days (Unchecked = Everyday Fallback)" Style="{StaticResource MaterialFieldLabel}" />
 
-                            <!-- Weekday filter chips: 40dp targets instead of 20dp checkboxes -->
+                            <!-- Weekday filter chips: 48dp targets instead of 20dp checkboxes -->
                             <Grid ColumnDefinitions="*,*,*,*,*,*,*" ColumnSpacing="{StaticResource MinimalSpacing}">
                                 <Border Grid.Column="0" Style="{StaticResource DayChip}" HorizontalOptions="Center">
                                     <Border.GestureRecognizers>
@@ -273,9 +274,11 @@
                                                 <Label Text="{Binding PathOrUrl}" Style="{StaticResource MaterialRowHint}" LineBreakMode="MiddleTruncation" />
                                                 <Label Text="{Binding Type, StringFormat='Storage: {0}'}" Style="{StaticResource MaterialRowHint}" />
                                             </VerticalStackLayout>
-                                            <Button x:DataType="{x:Null}" Grid.Column="1" Text="&#x2715;"
-                                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:CollectionDetailViewModel}}, Path=RemoveFolderCommand}"
-                                                    CommandParameter="{Binding .}" Style="{StaticResource DangerButton}"
+                                            <Button Grid.Column="1" Text="&#x2715;"
+                                                    Clicked="OnRemoveFolderClicked"
+                                                    CommandParameter="{Binding .}"
+                                                    SemanticProperties.Description="Remove folder"
+                                                    Style="{StaticResource DangerButton}"
                                                     WidthRequest="{StaticResource SmallIconButtonSize}" HeightRequest="{StaticResource SmallIconButtonSize}"
                                                     CornerRadius="{StaticResource IconButtonRadius}" Padding="0" />
                                         </Grid>
@@ -319,8 +322,10 @@
                 <!-- Save & re-apply -->
                 <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource BottomActionMargin}">
                     <Button Grid.Column="0" Text="Re-apply &amp; Refresh" Command="{Binding ReapplyNowCommand}"
+                            Clicked="OnCollectionPersistedClicked"
                             Style="{StaticResource SecondaryAction}" />
                     <Button Grid.Column="1" Text="Save Collection" Command="{Binding SaveCommand}"
+                            Clicked="OnCollectionPersistedClicked"
                             Style="{StaticResource PrimaryAction}" />
                 </Grid>
             </VerticalStackLayout>

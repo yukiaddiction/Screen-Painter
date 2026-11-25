@@ -50,4 +50,29 @@ public partial class ImageEditorPage : ContentPage
             System.Diagnostics.Debug.WriteLine($"[ImageEditor Back Error]: {ex}");
         }
     }
+
+    /// <summary>
+    /// Dropping the per-image framing hands this picture back to the collection default, so the
+    /// hand-placed framing the user may have spent time on is discarded only after a confirmation.
+    /// </summary>
+    private async void OnRemoveOverrideClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            bool confirmed = await ShellHelper.DisplayAlert(
+                "Remove Per-Image Override",
+                "This picture will use the collection's framing again. The framing you set by hand for it is discarded.",
+                "Remove",
+                "Cancel");
+
+            if (confirmed && _viewModel.RemoveOverrideCommand.CanExecute(null))
+            {
+                _viewModel.RemoveOverrideCommand.Execute(null);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ImageEditor Remove Override Error]: {ex}");
+        }
+    }
 }

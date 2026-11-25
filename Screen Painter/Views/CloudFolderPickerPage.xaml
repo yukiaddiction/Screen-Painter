@@ -15,6 +15,7 @@
             <!-- Breadcrumbs / Current Folder Path -->
             <Grid ColumnDefinitions="Auto, *" Padding="{StaticResource BannerPadding}" ColumnSpacing="{StaticResource ItemSpacing}">
                 <Button Grid.Column="0" Text="←" Command="{Binding NavigateUpCommand}" 
+                        SemanticProperties.Description="Go up one folder"
                         FontAttributes="Bold" FontSize="{StaticResource SectionTitleFontSize}"
                         BackgroundColor="Transparent"
                         TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" 
@@ -41,23 +42,28 @@
             <CollectionView ItemsSource="{Binding Subfolders}">
                 <CollectionView.EmptyView>
                     <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="{StaticResource SectionSpacing}" Padding="{StaticResource EmptyStatePadding}">
-                        <Label Text="📁" FontSize="48" HorizontalOptions="Center" Opacity="0.5" />
+                        <Label Text="📁" FontSize="48" HorizontalOptions="Center" Opacity="0.5"
+                               AutomationProperties.IsInAccessibleTree="False" />
                         <Label Text="No subfolders found here" Style="{StaticResource EmptyStateDetailLabel}" />
                     </VerticalStackLayout>
                 </CollectionView.EmptyView>
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="vm:CloudFolderItem">
                         <VerticalStackLayout>
-                            <Grid Padding="{StaticResource FolderItemPadding}" ColumnDefinitions="Auto, *, Auto">
+                            <Grid Padding="{StaticResource FolderItemPadding}" ColumnDefinitions="Auto, *, Auto"
+                                  AutomationProperties.IsInAccessibleTree="True"
+                                  SemanticProperties.Description="{Binding Name}">
                                 <Grid.GestureRecognizers>
                                     <TapGestureRecognizer x:DataType="{x:Null}" Command="{Binding Source={RelativeSource AncestorType={x:Type vm:CloudFolderPickerViewModel}}, Path=OpenSubfolderCommand}" CommandParameter="{Binding FullPath}" />
                                 </Grid.GestureRecognizers>
                                 
-                                <Label Grid.Column="0" Text="📁" FontSize="22" VerticalOptions="Center" Margin="0,0,16,0" />
+                                <Label Grid.Column="0" Text="📁" FontSize="22" VerticalOptions="Center" Margin="0,0,16,0"
+                                       AutomationProperties.IsInAccessibleTree="False" />
                                 
                                 <Label Grid.Column="1" Text="{Binding Name}" Style="{StaticResource FolderItemLabel}" LineBreakMode="MiddleTruncation" VerticalOptions="Center" />
                                 
-                                <Label Grid.Column="2" Text="➔" FontSize="{StaticResource BodyFontSize}" Style="{StaticResource SmallCaptionLabel}" VerticalOptions="Center" Opacity="0.5" />
+                                <Label Grid.Column="2" Text="➔" FontSize="{StaticResource BodyFontSize}" Style="{StaticResource SmallCaptionLabel}" VerticalOptions="Center" Opacity="0.5"
+                                       AutomationProperties.IsInAccessibleTree="False" />
                             </Grid>
                             <BoxView HeightRequest="{StaticResource SeparatorHeight}" Margin="{StaticResource PageMargin}" 
                                      Color="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
@@ -72,7 +78,7 @@
                 BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}"
                 Stroke="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" StrokeThickness="1">
             <Button Text="{Binding SelectFolderButtonText}" Command="{Binding SelectFolderCommand}" 
-                    Style="{StaticResource ActionButton}" HeightRequest="46" CornerRadius="{StaticResource ButtonCornerRadiusSm}" FontSize="{StaticResource BodyFontSize}" />
+                    Style="{StaticResource ActionButton}" HeightRequest="{StaticResource SmallButtonHeight}" CornerRadius="{StaticResource ButtonCornerRadiusSm}" FontSize="{StaticResource BodyFontSize}" />
         </Border>
     </Grid>
 </ContentPage>

@@ -115,7 +115,7 @@
         <Setter Property="FontSize" Value="20" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="BorderWidth" Value="0" />
-        <Setter Property="CornerRadius" Value="20" />
+        <Setter Property="CornerRadius" Value="{StaticResource RoundButtonRadius}" />
         <Setter Property="WidthRequest" Value="{StaticResource RoundIconButtonSize}" />
         <Setter Property="HeightRequest" Value="{StaticResource RoundIconButtonSize}" />
     </Style>
@@ -128,9 +128,9 @@
         <Setter Property="FontAttributes" Value="Bold" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="BorderWidth" Value="0" />
-        <Setter Property="CornerRadius" Value="22" />
-        <Setter Property="WidthRequest" Value="44" />
-        <Setter Property="HeightRequest" Value="44" />
+        <Setter Property="CornerRadius" Value="{StaticResource RoundButtonRadius}" />
+        <Setter Property="WidthRequest" Value="{StaticResource RoundIconButtonSize}" />
+        <Setter Property="HeightRequest" Value="{StaticResource RoundIconButtonSize}" />
     </Style>
 
     <!-- ============================================================
@@ -251,16 +251,16 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
     </Style>
 
-    <!-- Weekday filter chip: 40dp round target, accent when selected -->
+    <!-- Weekday filter chip: 48dp round touch target, accent when selected -->
     <Style x:Key="DayChip" TargetType="Border">
-        <Setter Property="WidthRequest" Value="40" />
-        <Setter Property="HeightRequest" Value="40" />
+        <Setter Property="WidthRequest" Value="{StaticResource SmallIconButtonSize}" />
+        <Setter Property="HeightRequest" Value="{StaticResource SmallIconButtonSize}" />
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
         <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
         <Setter Property="StrokeThickness" Value="1" />
         <Setter Property="StrokeShape">
             <Setter.Value>
-                <RoundRectangle CornerRadius="20" />
+                <RoundRectangle CornerRadius="{StaticResource RoundCircleRadius}" />
             </Setter.Value>
         </Setter>
     </Style>
@@ -279,7 +279,7 @@
 
     <Style x:Key="PrimaryAction" TargetType="Button">
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightOnAccent}, Dark={StaticResource DarkPrimaryText}}" />
         <Setter Property="FontAttributes" Value="Bold" />
         <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadius}" />
         <Setter Property="HeightRequest" Value="{StaticResource StandardButtonHeight}" />
@@ -298,7 +298,7 @@
 
     <Style x:Key="GhostAction" TargetType="Button">
         <Setter Property="BackgroundColor" Value="Transparent" />
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkAccent}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
         <Setter Property="BorderWidth" Value="0" />
         <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadius}" />
         <Setter Property="HeightRequest" Value="{StaticResource SmallButtonHeight}" />

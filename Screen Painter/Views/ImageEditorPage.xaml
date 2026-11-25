@@ -12,17 +12,20 @@
 
         <Grid Grid.Row="0" Padding="0,0,0,10" ColumnDefinitions="Auto, *" ColumnSpacing="4">
             <Button Grid.Column="0" Text="&#x2039;" Clicked="OnBackClicked"
-                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="40" Padding="0" VerticalOptions="Center" />
+                    SemanticProperties.Description="Back"
+                    Style="{StaticResource GhostAction}" FontSize="24" WidthRequest="{StaticResource RoundIconButtonSize}" Padding="0" VerticalOptions="Center" />
             <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
                 <Label Text="Framing" Style="{StaticResource MaterialHeaderTitle}" FontSize="{StaticResource SectionTitleFontSize}" />
                 <Label Text="Drag to move · pinch to zoom" Style="{StaticResource MaterialHeaderSub}" />
             </VerticalStackLayout>
         </Grid>
         <!-- Live Framing Canvas Visualizer (mirrors device screen framing) -->
-        <Border Grid.Row="1" Style="{StaticResource PreviewCanvasBorder}" Margin="{StaticResource EditorCanvasMargin}">
+        <Border Grid.Row="1" Style="{StaticResource PreviewCanvasBorder}" Margin="{StaticResource EditorCanvasMargin}"
+                AutomationProperties.IsInAccessibleTree="True" SemanticProperties.Description="Framing preview">
             <Grid>
                 <!-- Ghost layer: full picture, dimmed, unclipped — shows what extends beyond the screen -->
                 <Image Source="{Binding PreviewImageSource}" Aspect="Fill" Opacity="0.35"
+                       AutomationProperties.IsInAccessibleTree="False"
                        HorizontalOptions="Center" VerticalOptions="Center"
                        WidthRequest="{Binding GhostWidth}" HeightRequest="{Binding GhostHeight}"
                        TranslationX="{Binding PreviewOffsetX}" TranslationY="{Binding PreviewOffsetY}"
@@ -33,11 +36,13 @@
                       WidthRequest="{Binding PreviewFrameWidth}" HeightRequest="{Binding PreviewFrameHeight}"
                       IsClippedToBounds="True" BackgroundColor="Black">
                     <Image Source="{Binding PreviewImageSource}" Aspect="Fill"
+                           AutomationProperties.IsInAccessibleTree="False"
                            HorizontalOptions="Center" VerticalOptions="Center"
                            WidthRequest="{Binding GhostWidth}" HeightRequest="{Binding GhostHeight}"
                            TranslationX="{Binding PreviewOffsetX}" TranslationY="{Binding PreviewOffsetY}"
                            IsVisible="{Binding HasGhost}" />
                     <Image Source="{Binding PreviewImageSource}" Aspect="AspectFill"
+                           AutomationProperties.IsInAccessibleTree="False"
                            Scale="{Binding Scale}" TranslationX="{Binding PreviewOffsetX}" TranslationY="{Binding PreviewOffsetY}"
                            IsVisible="{Binding ShowFallbackFramedImage}" />
                     <Label Text="&#x1F5BC; No preview available" 
@@ -112,7 +117,7 @@
                             Style="{StaticResource PrimaryAction}" />
                 </Grid>
 
-                <Button Text="Remove Per-Image Override (Use Collection Default)" Command="{Binding RemoveOverrideCommand}"
+                <Button Text="Remove Per-Image Override (Use Collection Default)" Clicked="OnRemoveOverrideClicked"
                         IsVisible="{Binding IsPerImageMode}" Style="{StaticResource DangerButton}"
                         HeightRequest="{StaticResource StandardButtonHeight}" CornerRadius="{StaticResource ButtonCornerRadius}" />
             </VerticalStackLayout>

@@ -49,16 +49,32 @@
     <Color x:Key="LightCardBg">#E0F7F4</Color>
     <Color x:Key="LightBorder">#83E8DD</Color>
     <Color x:Key="LightPrimaryText">#1A3E39</Color>
-    <Color x:Key="LightSecondaryText">#44998E</Color>
+    <!-- Hint/secondary text: darkened from #44998E (3.4:1) to clear WCAG AA (4.5:1) on both
+         the page background and the tinted card background. -->
+    <Color x:Key="LightSecondaryText">#2B786D</Color>
     <Color x:Key="LightAccent">#5AC3B6</Color>
+    <!-- Text/glyph colour for accent-filled surfaces (#5AC3B6): 6.6:1, where white was 2.1:1. -->
+    <Color x:Key="LightOnAccent">#12312C</Color>
 
     <!-- Dark Mode (second picture) -->
     <Color x:Key="DarkPageBg">#112522</Color>
     <Color x:Key="DarkCardBg">#223A36</Color>
     <Color x:Key="DarkBorder">#33504C</Color>
     <Color x:Key="DarkPrimaryText">#D8E5E2</Color>
-    <Color x:Key="DarkSecondaryText">#688681</Color>
+    <!-- Hint/secondary text: lightened from #688681 (4.0:1) to clear WCAG AA (4.5:1) on both
+         the page background and the tinted card background. -->
+    <Color x:Key="DarkSecondaryText">#8AA9A2</Color>
     <Color x:Key="DarkAccent">#486863</Color>
+
+    <!-- Status & destructive accents (battery state, delete buttons). Mapped in XAML, never
+         assigned from code, so a status colour always follows the active theme. -->
+    <Color x:Key="LightSuccessText">#1B6B4F</Color>
+    <Color x:Key="LightWarningText">#8A5A00</Color>
+    <Color x:Key="DarkSuccessText">#6FD3A6</Color>
+    <Color x:Key="DarkWarningText">#F0C36A</Color>
+    <!-- Destructive button fill (white label on it): #B8515F keeps the original hue but clears
+         WCAG AA at 4.8:1, where the raw #CF6679 was 3.6:1. -->
+    <Color x:Key="Danger">#B8515F</Color>
 
     <!-- Browse canvas & floating chrome -->
     <!-- These are painted over photographs, so they carry their own alpha instead of -->

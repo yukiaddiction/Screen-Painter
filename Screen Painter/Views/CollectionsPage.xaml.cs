@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
 using Screen_Painter.Services;
@@ -11,22 +12,45 @@ public partial class CollectionsPage : ContentPage
     private readonly CollectionsViewModel _viewModel;
     private static bool _startupUpdateCheckDone;
 
+    /// <summary>
+    /// Set by whatever page actually changes a collection (create, save, delete) so Browse reloads
+    /// exactly once on its next appearance. Without it every return — a back navigation, a tab
+    /// switch, a resumed app — re-listed the sources and threw the scroll position away.
+    /// </summary>
+    private static bool _collectionsDirty;
+
+    private bool _loaded;
+    private int _firstVisibleIndex;
+
     public CollectionsPage(CollectionsViewModel viewModel)
     {
         InitializeComponent();
         BindingContext = _viewModel = viewModel;
     }
 
+    /// <summary>Marks the cached Browse list stale; it refreshes on its next appearance.</summary>
+    public static void MarkCollectionsDirty() => _collectionsDirty = true;
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        try
+
+        bool dirty = _collectionsDirty;
+        _collectionsDirty = false;
+
+        if (!_loaded || dirty)
         {
-            await _viewModel.LoadCollectionsAsync();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Browse OnAppearing Error]: {ex}");
+            try
+            {
+                await _viewModel.LoadCollectionsAsync();
+                _loaded = true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Browse OnAppearing Error]: {ex}");
+            }
+
+            await RestoreScrollPositionAsync(dirty);
         }
 
         if (!_startupUpdateCheckDone)
@@ -35,6 +59,40 @@ public partial class CollectionsPage : ContentPage
             _ = TriggerAutoUpdateCheckAsync();
         }
     }
+
+    private void OnBrowseScrolled(object sender, ItemsViewScrolledEventArgs e)
+    {
+        _firstVisibleIndex = e.FirstVisibleItemIndex;
+    }
+
+    /// <summary>
+    /// A full reload rebuilds the item list, so put the viewport back where the user left it.
+    /// The short delay lets the CollectionView realise the new items first; a stale index is not
+    /// worth an exception, so failures go to the debug log.
+    /// </summary>
+    private async Task RestoreScrollPositionAsync(bool afterReload)
+    {
+        if (!afterReload || _firstVisibleIndex <= 0)
+            return;
+
+        int index = _firstVisibleIndex;
+        await Task.Delay(50);
+        try
+        {
+            if (index < _viewModel.Collections.Count)
+                BrowseView.ScrollTo(index, -1, ScrollToPosition.Start, animate: false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[Browse ScrollRestore Error]: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// Tapping "+" creates a collection and navigates straight into it, so Browse is already stale
+    /// when it next appears. The command binding is untouched; this only records the change.
+    /// </summary>
+    private void OnAddCollectionClicked(object sender, EventArgs e) => MarkCollectionsDirty();
 
     private static async System.Threading.Tasks.Task TriggerAutoUpdateCheckAsync()
     {

@@ -16,8 +16,10 @@
         <!-- One picture, full bleed. AspectFill is how the wallpaper service covers the screen.
              The thumbnail is set once and the high-resolution preview layers on top, so no visible
              image element ever has its Source replaced mid-life. -->
-        <Image Source="{Binding CurrentImageSource}" Aspect="AspectFill" IsVisible="{Binding HasImage}" />
-        <Image Source="{Binding PreviewImageSource}" Aspect="AspectFill" IsVisible="{Binding HasPreview}" />
+        <Image Source="{Binding CurrentImageSource}" Aspect="AspectFill" IsVisible="{Binding HasImage}"
+               AutomationProperties.IsInAccessibleTree="True" SemanticProperties.Description="Wallpaper preview" />
+        <Image Source="{Binding PreviewImageSource}" Aspect="AspectFill" IsVisible="{Binding HasPreview}"
+               AutomationProperties.IsInAccessibleTree="False" />
 
         <!-- Top scrim: the clock has to stay readable over a bright photo -->
         <BoxView Style="{StaticResource TopScrim}" IsVisible="{Binding IsChromeVisible}" />
@@ -40,6 +42,7 @@
             <!-- Top bar: close, collection, position -->
             <Grid VerticalOptions="Start" Padding="10,12,16,0" ColumnDefinitions="Auto, *, Auto">
                 <Button Grid.Column="0" Text="&#x2039;" Command="{Binding CloseCommand}"
+                        SemanticProperties.Description="Close preview"
                         Style="{StaticResource CanvasIconButton}" VerticalOptions="Center" />
                 <Label Grid.Column="1" Text="{Binding CollectionName}" Style="{StaticResource GlassChromeLabel}"
                        HorizontalOptions="Center" VerticalOptions="Center" LineBreakMode="TailTruncation" MaxLines="1" />
@@ -58,9 +61,12 @@
                     Margin="0,0,0,30" Padding="10,8">
                 <HorizontalStackLayout Spacing="6">
                     <Button Text="&#x1F5BC;" Command="{Binding ApplyCommand}" IsVisible="{Binding CanApplyDirectly}"
+                            SemanticProperties.Description="Set as wallpaper"
                             Style="{StaticResource GlassAction}" />
-                    <Button Text="&#x270E;" Command="{Binding FrameCommand}" Style="{StaticResource GlassAction}" />
-                    <Button Text="&#x2715;" Command="{Binding CloseCommand}" Style="{StaticResource GlassAction}" />
+                    <Button Text="&#x270E;" Command="{Binding FrameCommand}" Style="{StaticResource GlassAction}"
+                            SemanticProperties.Description="Adjust framing" />
+                    <Button Text="&#x2715;" Command="{Binding CloseCommand}" Style="{StaticResource GlassAction}"
+                            SemanticProperties.Description="Close preview" />
                 </HorizontalStackLayout>
             </Border>
         </Grid>

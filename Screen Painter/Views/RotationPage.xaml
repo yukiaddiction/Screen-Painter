@@ -19,8 +19,11 @@
                 <Label Text="What runs, and when" Style="{StaticResource MaterialHeaderSub}" />
             </VerticalStackLayout>
             <Button Grid.Column="1" Text="&#xFF0B;" Command="{Binding AddCollectionCommand}"
+                    Clicked="OnAddCollectionClicked"
+                    SemanticProperties.Description="Add collection"
                     Style="{StaticResource PrimaryAction}" FontSize="22" Padding="0"
-                    WidthRequest="44" HeightRequest="44" CornerRadius="22" VerticalOptions="Center" />
+                    WidthRequest="{StaticResource RoundIconButtonSize}" HeightRequest="{StaticResource RoundIconButtonSize}"
+                    CornerRadius="{StaticResource RoundButtonRadius}" VerticalOptions="Center" />
         </Grid>
 
         <RefreshView Grid.Row="1" IsRefreshing="{Binding IsRefreshing}" Command="{Binding LoadCollectionsCommand}">
@@ -69,8 +72,9 @@
                                     <Switch IsToggled="{Binding IsEnabled, Mode=OneWay}" Toggled="OnSwitchToggled"
                                             Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                                     <Button Text="&#x22EF;" Clicked="OnRowMoreClicked" CommandParameter="{Binding .}"
+                                            SemanticProperties.Description="More actions"
                                             Style="{StaticResource GhostAction}" FontSize="20"
-                                            WidthRequest="40" Padding="0" VerticalOptions="Center" />
+                                            WidthRequest="{StaticResource RoundIconButtonSize}" Padding="0" VerticalOptions="Center" />
                                 </HorizontalStackLayout>
                             </Grid>
                         </Border>

@@ -24,11 +24,14 @@
                 <Label Text="Automatic live wallpaper" Style="{StaticResource CanvasHeaderSub}" />
             </VerticalStackLayout>
             <Button Grid.Column="1" Text="&#xFF0B;" Command="{Binding AddCollectionCommand}"
+                    Clicked="OnAddCollectionClicked"
+                    SemanticProperties.Description="Add collection"
                     Style="{StaticResource CanvasFab}" VerticalOptions="Center" />
         </Grid>
 
         <RefreshView Grid.Row="1" IsRefreshing="{Binding IsRefreshing}" Command="{Binding LoadCollectionsCommand}">
-            <CollectionView ItemsSource="{Binding Collections}" Margin="20,4,20,0" SelectionMode="None">
+            <CollectionView x:Name="BrowseView" ItemsSource="{Binding Collections}" Margin="20,4,20,0" SelectionMode="None"
+                            Scrolled="OnBrowseScrolled">
 
                 <CollectionView.ItemsLayout>
                     <GridItemsLayout Orientation="Vertical" Span="2"
@@ -50,7 +53,9 @@
 
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="models:WallpaperCollection">
-                        <Border Style="{StaticResource BentoCard}" HeightRequest="{Binding BentoTileHeight}">
+                        <Border Style="{StaticResource BentoCard}" HeightRequest="{Binding BentoTileHeight}"
+                                AutomationProperties.IsInAccessibleTree="True"
+                                SemanticProperties.Description="{Binding Name}">
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnTileTapped" CommandParameter="{Binding .}" />
                             </Border.GestureRecognizers>
@@ -61,16 +66,16 @@
                                       RowDefinitions="*, *" ColumnDefinitions="*, *"
                                       RowSpacing="{StaticResource CollageCellSpacing}"
                                       ColumnSpacing="{StaticResource CollageCellSpacing}">
-                                    <Image Grid.Row="0" Grid.Column="0" Aspect="AspectFill"
+                                    <Image Grid.Row="0" Grid.Column="0" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
                                            Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=0}"
                                            IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=0}" />
-                                    <Image Grid.Row="0" Grid.Column="1" Aspect="AspectFill"
+                                    <Image Grid.Row="0" Grid.Column="1" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
                                            Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=1}"
                                            IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=1}" />
-                                    <Image Grid.Row="1" Grid.Column="0" Aspect="AspectFill"
+                                    <Image Grid.Row="1" Grid.Column="0" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
                                            Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=2}"
                                            IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=2}" />
-                                    <Image Grid.Row="1" Grid.Column="1" Aspect="AspectFill"
+                                    <Image Grid.Row="1" Grid.Column="1" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
                                            Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=3}"
                                            IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=3}" />
                                 </Grid>
@@ -106,6 +111,7 @@
                                                      VerticalOptions="Center" HorizontalOptions="Center"
                                                      Spacing="{StaticResource TightSpacing}">
                                     <Label Text="&#x1F5BC;" FontSize="26" Opacity="0.5" HorizontalOptions="Center"
+                                           AutomationProperties.IsInAccessibleTree="False"
                                            TextColor="{StaticResource DarkPrimaryText}" />
                                     <Label Text="No pictures yet" Style="{StaticResource BentoMetaSub}" HorizontalOptions="Center" />
                                 </VerticalStackLayout>

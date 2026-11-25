@@ -30,11 +30,11 @@
 
     <x:Double x:Key="ImageCardCornerRadius">10</x:Double>
 
-    <x:Double x:Key="RoundCircleRadius">20</x:Double>
+    <x:Double x:Key="RoundCircleRadius">24</x:Double>
 
-    <x:Int32 x:Key="IconButtonRadius">18</x:Int32>
+    <x:Int32 x:Key="IconButtonRadius">24</x:Int32>
 
-    <x:Int32 x:Key="RoundButtonRadius">20</x:Int32>
+    <x:Int32 x:Key="RoundButtonRadius">24</x:Int32>
 
     <!-- ===== Font Sizes ===== -->
 
@@ -74,21 +74,24 @@
 
     <!-- ===== Button Heights ===== -->
 
+    <!-- Every interactive height here is at least 48dp: these are touch targets first and
+         visual sizes second (the smallest ones used to be 26-40dp). -->
+
     <x:Double x:Key="PrimaryButtonHeight">50</x:Double>
 
-    <x:Double x:Key="StandardButtonHeight">44</x:Double>
+    <x:Double x:Key="StandardButtonHeight">48</x:Double>
 
-    <x:Double x:Key="CompactButtonHeight">38</x:Double>
+    <x:Double x:Key="CompactButtonHeight">48</x:Double>
 
-    <x:Double x:Key="SmallButtonHeight">36</x:Double>
+    <x:Double x:Key="SmallButtonHeight">48</x:Double>
 
-    <x:Double x:Key="MicroButtonHeight">32</x:Double>
+    <x:Double x:Key="MicroButtonHeight">48</x:Double>
 
-    <x:Double x:Key="TinyButtonHeight">26</x:Double>
+    <x:Double x:Key="TinyButtonHeight">48</x:Double>
 
-    <x:Double x:Key="RoundIconButtonSize">40</x:Double>
+    <x:Double x:Key="RoundIconButtonSize">48</x:Double>
 
-    <x:Double x:Key="SmallIconButtonSize">36</x:Double>
+    <x:Double x:Key="SmallIconButtonSize">48</x:Double>
 
     <!-- ===== Card Heights ===== -->
 
@@ -345,7 +348,7 @@
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
 
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightOnAccent}, Dark={StaticResource DarkPrimaryText}}" />
 
         <Setter Property="FontAttributes" Value="Bold" />
 
@@ -379,9 +382,9 @@
 
     <Style x:Key="DangerButton" TargetType="Button">
 
-        <Setter Property="BackgroundColor" Value="#CF6679" />
+        <Setter Property="BackgroundColor" Value="{StaticResource Danger}" />
 
-        <Setter Property="TextColor" Value="White" />
+        <Setter Property="TextColor" Value="{StaticResource White}" />
 
         <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadiusSm}" />
 
@@ -395,7 +398,7 @@
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
 
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightOnAccent}, Dark={StaticResource DarkPrimaryText}}" />
 
         <Setter Property="FontAttributes" Value="Bold" />
 
@@ -427,7 +430,7 @@
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
 
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightOnAccent}, Dark={StaticResource DarkPrimaryText}}" />
 
         <Setter Property="CornerRadius" Value="{StaticResource ButtonCornerRadiusSm}" />
 
@@ -445,9 +448,9 @@
 
         <Setter Property="BorderWidth" Value="1" />
 
-        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
 
-        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
 
         <Setter Property="FontSize" Value="{StaticResource OverlineFontSize}" />
 

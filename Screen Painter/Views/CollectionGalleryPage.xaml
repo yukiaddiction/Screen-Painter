@@ -12,6 +12,7 @@
 
         <Grid Grid.Row="0" Padding="8,14,20,6" ColumnDefinitions="Auto, *" ColumnSpacing="4">
             <Button Grid.Column="0" Text="&#x2039;" Clicked="OnBackClicked"
+                    SemanticProperties.Description="Go back"
                     Style="{StaticResource CanvasIconButton}" VerticalOptions="Center" />
             <VerticalStackLayout Grid.Column="1" Spacing="0" VerticalOptions="Center">
                 <Label Text="{Binding Title}" Style="{StaticResource CanvasHeaderTitle}"
@@ -40,12 +41,16 @@
 
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="vm:GalleryImageItem">
-                        <Border Style="{StaticResource BentoCard}" HeightRequest="{Binding BentoTileHeight}">
+                        <Border Style="{StaticResource BentoCard}" HeightRequest="{Binding BentoTileHeight}"
+                                AutomationProperties.IsInAccessibleTree="True"
+                                SemanticProperties.Description="{Binding Identifier}">
                             <Grid>
                                 <Image Source="{Binding ThumbnailPath}" Aspect="AspectFill"
+                                       AutomationProperties.IsInAccessibleTree="False"
                                        IsVisible="{Binding HasThumbnail}" />
 
                                 <Label Text="&#x1F5BC;" FontSize="24" Opacity="0.4"
+                                       AutomationProperties.IsInAccessibleTree="False"
                                        HorizontalOptions="Center" VerticalOptions="Center"
                                        TextColor="{StaticResource DarkPrimaryText}"
                                        IsVisible="{Binding ShowPlaceholder}" />
@@ -53,8 +58,11 @@
                                 <!-- Per-image framing override marker; nothing else is shown,
                                      which is what keeps these tiles to the picture alone. -->
                                 <Border Style="{StaticResource CanvasBadge}" HorizontalOptions="End"
-                                        VerticalOptions="Start" Margin="8" IsVisible="{Binding HasOverride}">
-                                    <Label Text="&#x270E;" Style="{StaticResource CanvasBadgeText}" />
+                                        VerticalOptions="Start" Margin="8" IsVisible="{Binding HasOverride}"
+                                        AutomationProperties.IsInAccessibleTree="True"
+                                        SemanticProperties.Description="Has per-image framing override">
+                                    <Label Text="&#x270E;" Style="{StaticResource CanvasBadgeText}"
+                                           AutomationProperties.IsInAccessibleTree="False" />
                                 </Border>
                             </Grid>
                         </Border>
