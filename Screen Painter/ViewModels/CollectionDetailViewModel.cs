@@ -327,6 +327,28 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private void SetDay(DayOfWeek day, bool value) { ToggleDay(day, value); OnPropertyChanged(); }
 
+    /// <summary>
+    /// Comparable form of a local folder path: trimmed, separators unified, trailing separator
+    /// removed and any "."/".." segments resolved.
+    /// </summary>
+    private static string NormalizeFolderPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+
+        var trimmed = path.Trim().Replace('\\', '/');
+        try
+        {
+            var full = System.IO.Path.GetFullPath(trimmed);
+            return full.TrimEnd('/');
+        }
+        catch (Exception)
+        {
+            // Not a valid filesystem path (a content:// URI, for instance): compare its text.
+            return trimmed.TrimEnd('/');
+        }
+    }
+
     private bool IsDaySelected(DayOfWeek day)
     {
         return CurrentCollection.ScheduleDays != null && CurrentCollection.ScheduleDays.Contains(day);
@@ -563,6 +585,17 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private async Task AddLocalFolderAsync(string? path)
     {
         if (string.IsNullOrEmpty(path)) return;
+
+        // The picker returns the same directory for every equivalent spelling ("/a/b",
+        // "/a/b/", "/a/./b"), and adding it twice rotated the same pictures against themselves.
+        var normalized = NormalizeFolderPath(path);
+        if (FolderSources.Any(f => f.Type == StorageType.Local &&
+                                   string.Equals(NormalizeFolderPath(f.PathOrUrl), normalized, StringComparison.OrdinalIgnoreCase)))
+        {
+            FolderSelectionStatusMessage = "That folder is already in this collection.";
+            return;
+        }
+
         var folder = new FolderSource
         {
             Name = System.IO.Path.GetFileName(path),

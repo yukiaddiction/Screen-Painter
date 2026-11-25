@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -270,10 +270,15 @@ public class SettingsViewModel : BaseViewModel
         if (string.IsNullOrEmpty(url)) return;
 
         string? username = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Username:");
-        string? password = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Password:", keyboard: Keyboard.Password);
+        if (username == null) return;
 
-        var encryptedUsername = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), username ?? string.Empty);
-        var encryptedPassword = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), password ?? string.Empty);
+        string? password = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Password:", keyboard: Keyboard.Password);
+        if (password == null) return;
+
+        // Empty strings are legitimate for some WebDAV servers, but only when the user actually
+        // confirmed an empty field - cancelling the prompt used to save blank credentials.
+        var encryptedUsername = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), username);
+        var encryptedPassword = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), password);
 
         if (string.IsNullOrEmpty(encryptedUsername) || string.IsNullOrEmpty(encryptedPassword))
         {
