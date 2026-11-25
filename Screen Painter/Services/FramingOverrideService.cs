@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 
 namespace Screen_Painter.Services;
@@ -26,7 +28,7 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
     private readonly IAutoFramingService? _autoFraming;
 
     public FramingOverrideService(ILoggerFactory loggerFactory, IAutoFramingService? autoFraming = null)
-        : base("framing_overrides.json", loggerFactory)
+        : base(Path.Combine(FileSystem.AppDataDirectory, "framing_overrides.json"), loggerFactory)
     {
         _autoFraming = autoFraming;
     }

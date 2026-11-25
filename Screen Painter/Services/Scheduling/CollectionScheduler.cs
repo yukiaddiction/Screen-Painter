@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 
 namespace Screen_Painter.Services.Scheduling;
@@ -14,7 +16,8 @@ public class CollectionScheduler : JsonFileRepository, ICollectionScheduler
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
     private readonly object _cacheLock = new();
 
-    public CollectionScheduler(ILoggerFactory loggerFactory) : base("collections.json", loggerFactory)
+    public CollectionScheduler(ILoggerFactory loggerFactory)
+        : base(Path.Combine(FileSystem.AppDataDirectory, "collections.json"), loggerFactory)
     {
     }
 

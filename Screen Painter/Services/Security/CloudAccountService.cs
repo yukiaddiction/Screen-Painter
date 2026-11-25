@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 
 namespace Screen_Painter.Services.Security;
 
 public class CloudAccountService : JsonFileRepository, ICloudAccountService
 {
-    public CloudAccountService(ILoggerFactory loggerFactory) : base("cloud_accounts.json", loggerFactory)
+    public CloudAccountService(ILoggerFactory loggerFactory)
+        : base(Path.Combine(FileSystem.AppDataDirectory, "cloud_accounts.json"), loggerFactory)
     {
     }
 
