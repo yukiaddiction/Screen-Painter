@@ -27,10 +27,21 @@ public class AutoFramingGateTests
     }
 
     [Fact]
-    public void APictureCloseToThePhoneSize_NeedsNoFraming()
+    public void APictureWithinTheSizeToleranceButOffShape_StillNeedsFraming()
     {
-        // Within a fifth of the surface in both dimensions: re-framing could only lose picture.
-        Assert.Equal(AutoFramingDecision.AlreadyMatches, Classify(1000, 2300));
+        // Both dimensions sit inside the 20% size tolerance, but 1000x2300 is 0.43478 against the
+        // surface's 0.45 — 3.4%, past the 3% shape allowance. "Already matches" promises no
+        // resampling at all, so it cannot be claimed on size alone.
+        Assert.Equal(AutoFramingDecision.NeedsFraming, Classify(1000, 2300));
+    }
+
+    [Fact]
+    public void APictureWhoseWidthAndHeightTolerancesBothPassButWhoseShapeDoesNot_NeedsFraming()
+    {
+        // The regression from the audit: 1296x1920 is exactly 1.20x and 0.80x of a 1080x2400
+        // surface, so the old size-only tier called it "already matches" while its shape (0.675
+        // against 0.45) is 50% off — the plain fill crop would discard a third of the picture.
+        Assert.Equal(AutoFramingDecision.NeedsFraming, Classify(1296, 1920));
     }
 
     [Fact]

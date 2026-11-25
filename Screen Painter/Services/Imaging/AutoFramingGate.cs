@@ -82,14 +82,19 @@ public static class AutoFramingGate
         // Compared against the surface in the source's own orientation, deliberately not
         // portrait-normalized. A landscape picture that happens to carry a portrait phone's pixel
         // count is not "the phone's size" — it is a 2:1 crop waiting to happen.
+        double sourceAspect = (double)sourceWidth / sourceHeight;
+        double targetAspect = (double)targetWidth / targetHeight;
+
+        // "Already matches" promises that nothing needs resampling, so it has to hold in shape as
+        // well as in size. Size alone waved through pictures like 1296x1920 on a 1080x2400 surface:
+        // both dimensions inside the 20% tolerance, shape 50% off, so the plain fill crop threw
+        // away a third of the picture while the gate had promised no framing was needed.
         if (Within(sourceWidth, targetWidth, sizeTolerance) &&
-            Within(sourceHeight, targetHeight, sizeTolerance))
+            Within(sourceHeight, targetHeight, sizeTolerance) &&
+            Within(sourceAspect, targetAspect, shapeTolerance))
         {
             return AutoFramingDecision.AlreadyMatches;
         }
-
-        double sourceAspect = (double)sourceWidth / sourceHeight;
-        double targetAspect = (double)targetWidth / targetHeight;
 
         if (Within(sourceAspect, targetAspect, shapeTolerance))
             return AutoFramingDecision.ShapeMatches;
