@@ -23,7 +23,7 @@
                     WidthRequest="44" HeightRequest="44" CornerRadius="22" VerticalOptions="Center" />
         </Grid>
 
-        <RefreshView Grid.Row="1" IsRefreshing="{Binding IsBusy}" Command="{Binding LoadCollectionsCommand}">
+        <RefreshView Grid.Row="1" IsRefreshing="{Binding IsRefreshing}" Command="{Binding LoadCollectionsCommand}">
             <CollectionView ItemsSource="{Binding Collections}" Margin="20,4,20,20" SelectionMode="None">
 
                 <CollectionView.EmptyView>

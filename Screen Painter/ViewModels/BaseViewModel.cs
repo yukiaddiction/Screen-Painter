@@ -9,12 +9,24 @@ namespace Screen_Painter.ViewModels;
 public abstract class BaseViewModel : INotifyPropertyChanged
 {
     private bool _isBusy;
+    private bool _isRefreshing;
     private string _title = string.Empty;
 
     public bool IsBusy
     {
         get => _isBusy;
         set => SetProperty(ref _isBusy, value);
+    }
+
+    /// <summary>
+    /// Owns the pull-to-refresh spinner only. A <c>RefreshView</c> runs its command whenever its
+    /// IsRefreshing binding turns true, so binding it to <see cref="IsBusy"/> meant every unrelated
+    /// operation that set IsBusy reloaded the whole list underneath itself.
+    /// </summary>
+    public bool IsRefreshing
+    {
+        get => _isRefreshing;
+        set => SetProperty(ref _isRefreshing, value);
     }
 
     public string Title

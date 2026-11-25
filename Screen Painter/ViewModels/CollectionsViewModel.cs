@@ -350,7 +350,7 @@ public class CollectionsViewModel : BaseViewModel
 
         try
         {
-            IsBusy = true;
+            IsRefreshing = true;
 
             try
             {
@@ -372,7 +372,9 @@ public class CollectionsViewModel : BaseViewModel
                     Collections.Add(item);
                 }
 
-                IsBusy = false;
+                // The list is on screen now; the spinner belongs to the refresh, not to the
+                // preview work that continues below.
+                IsRefreshing = false;
 
                 // Cancel any in-flight cloud count tasks from a previous load
                 _loadCts?.Cancel();
@@ -426,11 +428,12 @@ public class CollectionsViewModel : BaseViewModel
             catch (Exception ex)
             {
                 Debug.WriteLine($"[LoadCollectionsAsync Error]: {ex.Message}");
-                IsBusy = false;
+                IsRefreshing = false;
             }
         }
         finally
         {
+            IsRefreshing = false;
             _loadSemaphore.Release();
         }
     }
