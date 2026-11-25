@@ -7,20 +7,54 @@ workflows:
       vars:
         DOTNET_PATH: $CM_BUILD_DIR/dotnet
         DOTNET: $CM_BUILD_DIR/dotnet/dotnet
+        # Pinned: --channel 9.0 tracks whatever Microsoft publishes next, so the same commit
+        # could build with a different SDK tomorrow. Bump this deliberately.
+        DOTNET_SDK_VERSION: "9.0.317"
+        # Optional but recommended: the sha256 of dotnet-install.sh. When set, the download is
+        # verified and the build stops if it does not match.
+        # DOTNET_INSTALL_SHA256: "<sha256 of https://dot.net/v1/dotnet-install.sh>"
+      # Signing: create an encrypted Codemagic variable group named "android_signing" holding
+      # ANDROID_KEYSTORE (base64 of the .jks), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and
+      # ANDROID_KEY_PASSWORD, then uncomment the group and the keystore block below.
+      # Without it this workflow still produces an unsigned APK for testing.
+      # groups:
+      #   - android_signing
     scripts:
       - name: Install .NET 9 SDK
         script: |
-          wget https://dot.net/v1/dotnet-install.sh
+          # TLS enforced, fail on HTTP errors, and the installer is optionally checksum-verified.
+          curl --proto '=https' --tlsv1.2 -fSsL -o dotnet-install.sh https://dot.net/v1/dotnet-install.sh
+          if [ -n "${DOTNET_INSTALL_SHA256:-}" ]; then
+            echo "${DOTNET_INSTALL_SHA256}  dotnet-install.sh" | shasum -a 256 -c -
+          else
+            echo "WARNING: DOTNET_INSTALL_SHA256 is not set; the installer script was not verified"
+          fi
           chmod +x dotnet-install.sh
-          ./dotnet-install.sh --install-dir $DOTNET_PATH --channel 9.0
+          ./dotnet-install.sh --install-dir "$DOTNET_PATH" --version "$DOTNET_SDK_VERSION"
           echo "export PATH=$DOTNET_PATH:\$PATH" >> $CM_ENV
       - name: Install .NET MAUI Android Workload
         script: |
           $DOTNET workload install maui-android
+      - name: Configure Android signing
+        script: |
+          # See the environment note above. Skipped (unsigned build) when the group is absent.
+          if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+            echo "$ANDROID_KEYSTORE" | base64 --decode > "$CM_BUILD_DIR/android-keystore.jks"
+            echo "export ANDROID_KEYSTORE_PATH=$CM_BUILD_DIR/android-keystore.jks" >> $CM_ENV
+          else
+            echo "No android_signing group — building an unsigned APK"
+          fi
       - name: Build and Package APK
         script: |
           cd "Screen Painter"
-          $DOTNET publish -f net9.0-android -c Release -p:TargetFrameworks=net9.0-android -p:AndroidPackageFormat=apk
+          $DOTNET publish -f net9.0-android -c Release \
+            -p:TargetFrameworks=net9.0-android \
+            -p:AndroidPackageFormat=apk \
+            -p:AndroidKeyStore=${ANDROID_KEYSTORE_PATH:+true} \
+            -p:AndroidSigningKeyStore="${ANDROID_KEYSTORE_PATH:-}" \
+            -p:AndroidSigningStorePass="${ANDROID_KEYSTORE_PASSWORD:-}" \
+            -p:AndroidSigningKeyAlias="${ANDROID_KEY_ALIAS:-}" \
+            -p:AndroidSigningKeyPass="${ANDROID_KEY_PASSWORD:-}"
     artifacts:
       - "Screen Painter/bin/Release/net9.0-android/*-Signed.apk"
       - "Screen Painter/bin/Release/net9.0-android/*.apk"
