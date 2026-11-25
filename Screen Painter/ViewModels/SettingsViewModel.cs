@@ -261,6 +261,27 @@ public class SettingsViewModel : BaseViewModel
         }
     }
 
+    /// <summary>
+    /// Splits credentials out of a URL: <c>https://user:pass@host/dav</c> would otherwise be stored
+    /// in the collection JSON exactly as typed.
+    /// </summary>
+    private static string StripUrlCredentials(string url, out string? userName, out string? password)
+    {
+        userName = null;
+        password = null;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.UserInfo))
+            return url;
+
+        var parts = uri.UserInfo.Split(':', 2);
+        userName = Uri.UnescapeDataString(parts[0]);
+        if (parts.Length > 1)
+            password = Uri.UnescapeDataString(parts[1]);
+
+        var builder = new UriBuilder(uri) { UserName = string.Empty, Password = string.Empty };
+        return builder.Uri.ToString();
+    }
+
     private async Task AddWebDavAccountAsync()
     {
         string? name = await ShellHelper.DisplayPromptAsync("Permanent WebDAV Account", "Enter Account Name (e.g. My Nextcloud):");
@@ -269,11 +290,21 @@ public class SettingsViewModel : BaseViewModel
         string? url = await ShellHelper.DisplayPromptAsync("WebDAV Server URL", "Enter Server URL (e.g. https://dav.example.com/photos):");
         if (string.IsNullOrEmpty(url)) return;
 
+        // Credentials pasted into the URL would be saved in collections.json in clear text; they
+        // are moved into the encrypted credential fields below instead.
+        url = StripUrlCredentials(url, out var urlUser, out var urlPassword);
+
         string? username = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Username:");
         if (username == null) return;
 
         string? password = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Password:", keyboard: Keyboard.Password);
         if (password == null) return;
+
+        // A URL that carried its own credentials supplies them when the prompts were left empty.
+        if (string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(urlUser))
+            username = urlUser;
+        if (string.IsNullOrEmpty(password) && !string.IsNullOrEmpty(urlPassword))
+            password = urlPassword;
 
         // Empty strings are legitimate for some WebDAV servers, but only when the user actually
         // confirmed an empty field - cancelling the prompt used to save blank credentials.

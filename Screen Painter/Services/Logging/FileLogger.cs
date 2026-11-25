@@ -29,7 +29,9 @@ public class FileLogger : ILogger
     {
         if (!IsEnabled(logLevel)) return;
 
-        var message = formatter(state, exception);
+        // Redacted here rather than at each call site: this is the one place every line passes
+        // through, so a URL that carries credentials or a signed query cannot reach the file.
+        var message = LogRedactor.Text(formatter(state, exception));
         var entry = FormatLogEntry(logLevel, message, exception);
 
         _ = WriteAsync(entry);

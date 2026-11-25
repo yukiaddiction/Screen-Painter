@@ -53,6 +53,7 @@
     <Compile Include="..\Screen Painter\Services\Security\SecureKeyStore.cs" />
     <Compile Include="..\Screen Painter\Services\Security\CredentialEnvelope.cs" />
     <Compile Include="..\Screen Painter\Services\Logging\LogFileOrder.cs" />
+    <Compile Include="..\Screen Painter\Services\Logging\LogRedactor.cs" />
     <Compile Include="..\Screen Painter\Services\UpdateCheckPolicy.cs" />
     <Compile Include="..\Screen Painter\NavigationGuard.cs" />
   </ItemGroup>

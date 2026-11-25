@@ -477,12 +477,12 @@ public class WebDavStorageProvider : IStorageProvider
         }
 
         _logger.LogInformation("WebDAV listing — folder: {Name}, url: {Url}, images: {Count}, directories visited: {Visited}",
-            folderSource.Name, folderSource.PathOrUrl, result.Count, visited.Count);
+            folderSource.Name, Screen_Painter.Services.Logging.LogRedactor.Url(folderSource.PathOrUrl), result.Count, visited.Count);
 
         if (failure != null)
         {
             _logger.LogWarning(failure.SourceException, "WebDAV listing failed — folder: {Name}, url: {Url}, images recovered before the failure: {Count}",
-                folderSource.Name, folderSource.PathOrUrl, result.Count);
+                folderSource.Name, Screen_Painter.Services.Logging.LogRedactor.Url(folderSource.PathOrUrl), result.Count);
         }
 
         return result;
