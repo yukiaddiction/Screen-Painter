@@ -79,7 +79,7 @@ public partial class RotationPage : ContentPage
         {
             if (e.Parameter is string collectionId && !string.IsNullOrEmpty(collectionId))
             {
-                await Shell.Current.GoToAsync($"CollectionDetailPage?id={collectionId}");
+                await ShellHelper.GoToAsync($"CollectionDetailPage?id={collectionId}");
             }
         }
         catch (Exception ex)

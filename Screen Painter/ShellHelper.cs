@@ -18,9 +18,49 @@ public static class ShellHelper
     public static Task<string?> DisplayActionSheet(string title, string cancel, string? destruction, params string[] buttons)
         => Shell.Current?.DisplayActionSheet(title, cancel, destruction, buttons) ?? Task.FromResult<string?>(null);
 
+    /// <summary>
+    /// Navigates through <see cref="NavigationGuard"/>, so a double tap on any "open this" gesture
+    /// pushes one page instead of two. Navigation is a no-op while another navigation is running.
+    /// </summary>
     public static Task GoToAsync(string route)
-        => Shell.Current?.GoToAsync(route) ?? Task.CompletedTask;
+    {
+        if (!NavigationGuard.TryEnter())
+            return Task.CompletedTask;
+
+        return NavigateGuardedAsync(route);
+    }
 
     public static Task GoToAsync(string route, IDictionary<string, object> parameters)
-        => Shell.Current?.GoToAsync(route, parameters) ?? Task.CompletedTask;
+    {
+        if (!NavigationGuard.TryEnter())
+            return Task.CompletedTask;
+
+        return NavigateGuardedAsync(route, parameters);
+    }
+
+    private static async Task NavigateGuardedAsync(string route)
+    {
+        try
+        {
+            if (Shell.Current != null)
+                await Shell.Current.GoToAsync(route);
+        }
+        finally
+        {
+            NavigationGuard.Exit();
+        }
+    }
+
+    private static async Task NavigateGuardedAsync(string route, IDictionary<string, object> parameters)
+    {
+        try
+        {
+            if (Shell.Current != null)
+                await Shell.Current.GoToAsync(route, parameters);
+        }
+        finally
+        {
+            NavigationGuard.Exit();
+        }
+    }
 }

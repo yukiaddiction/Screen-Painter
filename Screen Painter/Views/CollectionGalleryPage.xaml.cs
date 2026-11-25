@@ -56,7 +56,7 @@ public partial class CollectionGalleryPage : ContentPage
     {
         try
         {
-            await Shell.Current.GoToAsync("..");
+            await ShellHelper.GoToAsync("..");
         }
         catch (System.Exception ex)
         {

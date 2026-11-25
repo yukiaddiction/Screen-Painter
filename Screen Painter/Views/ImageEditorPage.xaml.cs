@@ -43,7 +43,7 @@ public partial class ImageEditorPage : ContentPage
     {
         try
         {
-            await Shell.Current.GoToAsync("..");
+            await ShellHelper.GoToAsync("..");
         }
         catch (System.Exception ex)
         {

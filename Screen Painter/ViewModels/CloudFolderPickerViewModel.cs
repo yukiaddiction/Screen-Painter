@@ -65,7 +65,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
             ?? throw new InvalidOperationException("WebDavStorageProvider not registered in DI");
         Title = "Browse Cloud Directory";
 
-        SelectFolderCommand = new Command(SelectFolder);
+        SelectFolderCommand = new AsyncCommand(async () => await SelectFolderAsync());
         OpenSubfolderCommand = new AsyncCommand<string>(async (path) => await OpenSubfolderAsync(path));
         NavigateUpCommand = new AsyncCommand(async () => await NavigateUpAsync());
         TestConnectionCommand = new AsyncCommand(async () => await RunDiagnosticsAsync());
@@ -222,7 +222,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         }
     }
 
-    private void SelectFolder()
+    private async Task SelectFolderAsync()
     {
         var finalSource = new FolderSource
         {
@@ -242,7 +242,9 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 
         TaskCompletionSource?.TrySetResult(finalSource);
         System.Diagnostics.Debug.WriteLine($"[CloudFolderPicker] Folder selected: {finalSource.Name} — path: {CurrentUrl}");
-        ShellHelper.GoToAsync("..", parameters);
+        // Awaited through the guarded helper: the command can be tapped twice before the pop
+        // completes, and the second tap used to start a second navigation.
+        await ShellHelper.GoToAsync("..", parameters);
     }
 }
 
