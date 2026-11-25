@@ -276,6 +276,9 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     public async Task LoadMoreAsync()
     {
+        // A page that has come back from the viewer or the editor has no live token yet.
+        ResumeSession();
+
         if (_enumerator == null || _sessionCts == null || !_enumerator.HasMore || IsLoadingMore)
             return;
 
@@ -329,6 +332,8 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     public async Task ForceRefreshAsync()
     {
+        ResumeSession();
+
         if (_collection == null || _enumerator == null)
         {
             IsRefreshing = false;
@@ -607,5 +612,21 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     public void CancelSession()
     {
         _sessionCts?.Cancel();
+    }
+
+    /// <summary>
+    /// Re-arms the session token after the page comes back. Cancelling on disappear is right —
+    /// in-flight thumbnail and scan jobs must not outlive the page — but the cancellation was
+    /// permanent: returning from the image viewer or the editor left a cancelled token behind, so
+    /// LoadMore asked for a token that was already dead and the grid stopped paging and
+    /// thumbnailing until the page was rebuilt.
+    /// </summary>
+    public void ResumeSession()
+    {
+        if (_sessionCts is { IsCancellationRequested: false })
+            return;
+
+        _sessionCts?.Dispose();
+        _sessionCts = new CancellationTokenSource();
     }
 }

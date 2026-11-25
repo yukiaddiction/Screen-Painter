@@ -20,6 +20,9 @@ public partial class CollectionGalleryPage : ContentPage
         base.OnAppearing();
         try
         {
+            // OnDisappearing cancelled the session; this page is alive again, so re-arm it before
+            // anything asks for its token.
+            _viewModel.ResumeSession();
             await _viewModel.RefreshOverridesAsync();
         }
         catch (System.Exception ex)
