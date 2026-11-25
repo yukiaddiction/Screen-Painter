@@ -59,8 +59,10 @@ public class AlarmSettings
 
 public class WakeLockSettings
 {
-    public int TimeoutMs { get; set; } = 10000;
-    public int RecentRotationThresholdSeconds { get; set; } = 60;
+    // Must match appsettings.json: these are the values that apply when the file is missing, and
+    // they used to disagree with it (10s/60s here against 30s/300s there).
+    public int TimeoutMs { get; set; } = 30000;
+    public int RecentRotationThresholdSeconds { get; set; } = 300;
 }
 
 public class GallerySettings

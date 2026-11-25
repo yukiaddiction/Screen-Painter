@@ -31,14 +31,36 @@ public static class MauiProgram
                 fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
             });
 
-        // Load appsettings.json configuration
-        builder.Configuration.AddJsonFile("appsettings.json", optional: true, reloadOnChange: false);
+        // Load appsettings.json. AddJsonFile looks in the process working directory, which on
+        // Android is not the app package, so the file was never found and every setting silently
+        // fell back to the C# defaults. The file is embedded in the assembly instead.
+        var assembly = typeof(MauiProgram).Assembly;
+        var settingsResource = assembly.GetManifestResourceNames()
+            .FirstOrDefault(name => name.EndsWith("appsettings.json", StringComparison.OrdinalIgnoreCase));
+
+        if (settingsResource != null)
+        {
+            using var settingsStream = assembly.GetManifestResourceStream(settingsResource);
+            if (settingsStream != null)
+                builder.Configuration.AddJsonStream(settingsStream);
+        }
+        else
+        {
+            System.Diagnostics.Debug.WriteLine("[Config] appsettings.json is not embedded; compiled defaults apply");
+        }
 
         // Register typed AppSettings
         var appSettings = new AppSettings();
         builder.Configuration.Bind(appSettings);
         builder.Services.AddSingleton(appSettings);
         AppConstants.Initialize(appSettings);
+
+        // Effective tunables, so a shipped settings file that fails to load is visible in the log
+        // instead of showing up later as a wake lock that expires early.
+        System.Diagnostics.Debug.WriteLine(
+            $"[Config] WakeLock.TimeoutMs={appSettings.WakeLock.TimeoutMs}, " +
+            $"RecentRotationThresholdSeconds={appSettings.WakeLock.RecentRotationThresholdSeconds}, " +
+            $"PollingIntervalSeconds={appSettings.ForegroundService.PollingIntervalSeconds}");
 
         // Register Core Security & Storage Services
         // Explicit rather than relying on the optional constructor parameter, so a container
