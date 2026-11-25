@@ -23,11 +23,9 @@ namespace Screen_Painter.ViewModels;
 public class CollectionsViewModel : BaseViewModel
 {
     private readonly ICollectionScheduler _scheduler;
-    private readonly IWallpaperService _wallpaperService;
     private readonly ICacheManager _cacheManager;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
-    private readonly IFramingOverrideService _framingOverrides;
-    private readonly IRecentImageHistory _recentHistory;
+    private readonly IWallpaperActionService _wallpaperActions;
     private CancellationTokenSource? _loadCts;
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
     private static bool _foregroundServiceStarted;
@@ -53,19 +51,15 @@ public class CollectionsViewModel : BaseViewModel
 
     public CollectionsViewModel(
         ICollectionScheduler scheduler,
-        IWallpaperService wallpaperService,
         ICacheManager cacheManager,
         IEnumerable<IStorageProvider> storageProviders,
-        IFramingOverrideService framingOverrides,
-        IRecentImageHistory recentHistory,
+        IWallpaperActionService wallpaperActions,
         ILogger<CollectionsViewModel> logger)
     {
         _scheduler = scheduler;
-        _wallpaperService = wallpaperService;
         _cacheManager = cacheManager;
         _storageProviders = storageProviders;
-        _framingOverrides = framingOverrides;
-        _recentHistory = recentHistory;
+        _wallpaperActions = wallpaperActions;
         _logger = logger;
         Title = "Wallpaper Collections";
 
@@ -494,15 +488,11 @@ public class CollectionsViewModel : BaseViewModel
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
-                if (applied)
-                {
-                    // A hand-picked wallpaper joins the repeat memory too, so the automatic rotation
-                    // does not put the same picture straight back on screen.
-                    await _recentHistory.RecordAppliedAsync(collection.Id, selectedImage);
-                }
-
-                await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Successfully applied new wallpaper from '{collection.Name}' to your device!", "OK");
+                var outcome = await _wallpaperActions.ApplyCollectionImageAsync(collection, selectedImage);
+                if (outcome == WallpaperApplyOutcome.Applied)
+                    await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Successfully applied new wallpaper from '{collection.Name}' to your device!", "OK");
+                else
+                    await ShellHelper.DisplayAlert("Wallpaper Not Applied", $"The picture from '{collection.Name}' could not be set on this device.", "OK");
             }
             else
             {
@@ -552,13 +542,11 @@ public class CollectionsViewModel : BaseViewModel
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, collection.Target, await _framingOverrides.ResolveFramingAsync(collection, selectedImage));
-                if (applied)
-                {
-                    await _recentHistory.RecordAppliedAsync(collection.Id, selectedImage);
-                }
-
-                await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active! Applied initial wallpaper to device.", "OK");
+                var outcome = await _wallpaperActions.ApplyCollectionImageAsync(collection, selectedImage);
+                if (outcome == WallpaperApplyOutcome.Applied)
+                    await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active! Applied initial wallpaper to device.", "OK");
+                else
+                    await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active, but no wallpaper could be set on this device.", "OK");
             }
             else
             {

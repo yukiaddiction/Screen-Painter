@@ -60,6 +60,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<ICollectionScheduler, CollectionScheduler>();
         builder.Services.AddSingleton<IStorageProviderResolver, StorageProviderResolver>();
         builder.Services.AddSingleton<IWallpaperRotationService, WallpaperRotationService>();
+        builder.Services.AddSingleton<IWallpaperActionService, WallpaperActionService>();
         builder.Services.AddSingleton<IFramingOverrideService, FramingOverrideService>();
         builder.Services.AddSingleton<IThumbnailService, ThumbnailService>();
         builder.Services.AddSingleton<IGalleryManifestStore, GalleryManifestStore>();

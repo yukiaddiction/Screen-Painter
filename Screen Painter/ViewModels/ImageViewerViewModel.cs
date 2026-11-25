@@ -31,9 +31,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
 {
     private readonly ICollectionScheduler _scheduler;
     private readonly IThumbnailService _thumbnailService;
-    private readonly IFramingOverrideService _framingOverrides;
-    private readonly IWallpaperService _wallpaperService;
-    private readonly IRecentImageHistory _recentHistory;
+    private readonly IWallpaperActionService _wallpaperActions;
 
     private ObservableCollection<GalleryImageItem> _items = new();
     private CancellationTokenSource? _sessionCts;
@@ -46,15 +44,11 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
     public ImageViewerViewModel(
         ICollectionScheduler scheduler,
         IThumbnailService thumbnailService,
-        IFramingOverrideService framingOverrides,
-        IWallpaperService wallpaperService,
-        IRecentImageHistory recentHistory)
+        IWallpaperActionService wallpaperActions)
     {
         _scheduler = scheduler;
         _thumbnailService = thumbnailService;
-        _framingOverrides = framingOverrides;
-        _wallpaperService = wallpaperService;
-        _recentHistory = recentHistory;
+        _wallpaperActions = wallpaperActions;
 
         Title = "Preview";
 
@@ -313,14 +307,10 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         try
         {
             IsBusy = true;
-            var framing = await _framingOverrides.ResolveFramingAsync(_collection, item.Identifier);
-            bool applied = await _wallpaperService.ApplyWallpaperAsync(item.Identifier, _collection.Target, framing);
+            var outcome = await _wallpaperActions.ApplyCollectionImageAsync(_collection, item.Identifier);
 
-            if (applied)
+            if (outcome == WallpaperApplyOutcome.Applied)
             {
-                // A hand-picked wallpaper joins the repeat memory so the rotation does not put the
-                // same picture straight back on screen.
-                await _recentHistory.RecordAppliedAsync(_collection.Id, item.Identifier);
                 await ShellHelper.DisplayAlert("Wallpaper Applied", $"Applied to {_collection.Target}.", "OK");
             }
             else

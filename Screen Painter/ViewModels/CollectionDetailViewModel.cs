@@ -24,10 +24,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly ISecureStorageService _secureStorage;
     private readonly ICloudAccountService _cloudAccountService;
     private readonly ICacheManager _cacheManager;
-    private readonly IWallpaperService _wallpaperService;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
-    private readonly IFramingOverrideService _framingOverrides;
-    private readonly IRecentImageHistory _recentHistory;
+    private readonly IWallpaperActionService _wallpaperActions;
 
     private string _collectionId = string.Empty;
     private WallpaperCollection _currentCollection = new();
@@ -230,20 +228,15 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         ISecureStorageService secureStorage,
         ICloudAccountService cloudAccountService,
         ICacheManager cacheManager,
-        IWallpaperService wallpaperService,
         IEnumerable<IStorageProvider> storageProviders,
-        IFramingOverrideService framingOverrides,
-        IRecentImageHistory recentHistory)
+        IWallpaperActionService wallpaperActions)
     {
         _scheduler = scheduler;
         _secureStorage = secureStorage;
         _cloudAccountService = cloudAccountService;
         _cacheManager = cacheManager;
-        _wallpaperService = wallpaperService;
         _storageProviders = storageProviders;
-        _framingOverrides = framingOverrides;
-        _recentHistory = recentHistory;
-
+        _wallpaperActions = wallpaperActions;
         Title = "Edit Collection";
 
         SaveCommand = new AsyncCommand(async () => await SaveAsync());
@@ -546,15 +539,11 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
             if (!string.IsNullOrEmpty(selectedImage))
             {
-                var applied = await _wallpaperService.ApplyWallpaperAsync(selectedImage, CurrentCollection.Target, await _framingOverrides.ResolveFramingAsync(CurrentCollection, selectedImage));
-                if (applied)
-                {
-                    // A hand-picked wallpaper joins the repeat memory too, so the automatic rotation
-                    // does not put the same picture straight back on screen.
-                    await _recentHistory.RecordAppliedAsync(CurrentCollection.Id, selectedImage);
-                }
-
-                await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
+                var outcome = await _wallpaperActions.ApplyCollectionImageAsync(CurrentCollection, selectedImage);
+                if (outcome == WallpaperApplyOutcome.Applied)
+                    await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
+                else
+                    await ShellHelper.DisplayAlert("Wallpaper Not Applied", $"The picture from '{CurrentCollection.Name}' could not be set on this device.", "OK");
             }
             else
             {
