@@ -16,16 +16,47 @@ public static class ImageKey
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
-    public static string ForPath(string path)
+    /// <summary>
+    /// The identity of a file path. A cloud picture's cached copy is named after the hash of its
+    /// remote identifier, so a 64-hex file name may be that identifier and not a name at all. That is
+    /// only trusted when <paramref name="trustedCacheRoot"/> proves the file lives inside the app's
+    /// cache directory; any user file whose name happens to be 64 hex characters would otherwise be
+    /// mistaken for a cache entry and collide with a cloud picture.
+    /// </summary>
+    public static string ForPath(string path, string? trustedCacheRoot = null)
     {
         if (string.IsNullOrEmpty(path))
             return string.Empty;
 
         var stem = Path.GetFileNameWithoutExtension(path);
-        if (IsKey(stem))
+        if (IsKey(stem) && IsUnderDirectory(path, trustedCacheRoot))
             return stem.ToLowerInvariant();
 
         return Compute(path);
+    }
+
+    private static bool IsUnderDirectory(string path, string? root)
+    {
+        if (string.IsNullOrEmpty(root))
+            return false;
+
+        try
+        {
+            var rootPath = Path.GetFullPath(root);
+            if (!rootPath.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                rootPath += Path.DirectorySeparatorChar;
+
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            return Path.GetFullPath(path).StartsWith(rootPath, comparison);
+        }
+        catch
+        {
+            // A path that cannot be normalised cannot be proven to be inside the cache.
+            return false;
+        }
     }
 
     public static bool IsKey(string? value)

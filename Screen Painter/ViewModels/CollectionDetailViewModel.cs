@@ -163,18 +163,15 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         get => CurrentCollection.OnVisibleMode == OnVisibleMode.Reveal;
         set
         {
-            if (value)
-            {
-                CurrentCollection.OnVisibleMode = OnVisibleMode.Reveal;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsOnHideEnabled));
-            }
-            else
-            {
-                CurrentCollection.OnVisibleMode = OnVisibleMode.None;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsOnHideEnabled));
-            }
+            // Both switches drive the one mode. Ignoring a value this property already has is what
+            // stops the sibling switch — updated by the notification below — from echoing its old
+            // value back and resetting the mode to None right after a choice was made.
+            if ((CurrentCollection.OnVisibleMode == OnVisibleMode.Reveal) == value)
+                return;
+
+            CurrentCollection.OnVisibleMode = value ? OnVisibleMode.Reveal : OnVisibleMode.None;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsOnHideEnabled));
         }
     }
 
@@ -183,18 +180,14 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         get => CurrentCollection.OnVisibleMode == OnVisibleMode.Hide;
         set
         {
-            if (value)
-            {
-                CurrentCollection.OnVisibleMode = OnVisibleMode.Hide;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsOnRevealEnabled));
-            }
-            else
-            {
-                CurrentCollection.OnVisibleMode = OnVisibleMode.None;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsOnRevealEnabled));
-            }
+            // See IsOnRevealEnabled: only this switch's own flag may change, and a value that is
+            // already true for it must not overwrite the mode chosen by the sibling switch.
+            if ((CurrentCollection.OnVisibleMode == OnVisibleMode.Hide) == value)
+                return;
+
+            CurrentCollection.OnVisibleMode = value ? OnVisibleMode.Hide : OnVisibleMode.None;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsOnRevealEnabled));
         }
     }
 

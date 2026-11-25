@@ -272,8 +272,10 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
                 await MainThread.InvokeOnMainThreadAsync(() => PreviewImageSource = path);
             }
 
-            // Warm the two neighbours so the next swipe is instant.
-            await Task.WhenAll(PreloadNeighbourAsync(_index - 1, token), PreloadNeighbourAsync(_index + 1, token));
+            // Warm the two neighbours so the next swipe is instant. Deliberately not awaited: waiting
+            // here made a swipe queue behind the previous picture's preload, so a quick second swipe
+            // arrived while the command was still running and was dropped.
+            _ = PreloadNeighboursAsync(token);
         }
         catch (OperationCanceledException)
         {
@@ -296,6 +298,26 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
             return Task.CompletedTask;
 
         return _thumbnailService.GetOrCreatePreviewAsync(folder, item.Identifier, token);
+    }
+
+    /// <summary>
+    /// Runs the neighbour warm-up without a caller waiting on it. Exceptions are observed here because
+    /// nothing else holds the task: an unobserved cancellation would otherwise surface as a crash.
+    /// </summary>
+    private async Task PreloadNeighboursAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.WhenAll(PreloadNeighbourAsync(_index - 1, token), PreloadNeighbourAsync(_index + 1, token));
+        }
+        catch (OperationCanceledException)
+        {
+            // Swiped away — expected.
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ImageViewer Preload Error]: {ex.Message}");
+        }
     }
 
     private async Task ApplyCurrentAsync()

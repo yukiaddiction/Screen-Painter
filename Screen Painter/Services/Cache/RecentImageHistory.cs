@@ -204,7 +204,11 @@ public class RecentImageHistory : IRecentImageHistory
                 var loaded = JsonSerializer.Deserialize<Dictionary<string, List<RecentImageEntry>>>(json);
                 if (loaded != null)
                 {
-                    _state = loaded;
+                    // System.Text.Json rebuilds the dictionary with its default case-sensitive
+                    // comparer. Collection ids are compared case-insensitively everywhere else, so
+                    // without this a differently-cased id silently starts a second history and the
+                    // repeat rule forgets what it had just shown.
+                    _state = new Dictionary<string, List<RecentImageEntry>>(loaded, StringComparer.OrdinalIgnoreCase);
                     return _state;
                 }
             }
@@ -221,16 +225,30 @@ public class RecentImageHistory : IRecentImageHistory
 
     private void SaveUnsafe(Dictionary<string, List<RecentImageEntry>> state)
     {
+        // Written to a temporary name and moved into place: a write that dies halfway used to leave
+        // a truncated file that the next start read as corrupt, losing every collection's history.
+        var tmpPath = _filePath + ".tmp";
         try
         {
             var directory = Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(state, JsonOptions));
+            File.WriteAllText(tmpPath, JsonSerializer.Serialize(state, JsonOptions));
+            File.Move(tmpPath, _filePath, overwrite: true);
         }
         catch (Exception ex)
         {
+            try
+            {
+                if (File.Exists(tmpPath))
+                    File.Delete(tmpPath);
+            }
+            catch
+            {
+                // Best effort only — the temp file is harmless if it outlives this failed save.
+            }
+
             _logger.LogWarning(ex, "Recent-image history could not be saved");
         }
     }

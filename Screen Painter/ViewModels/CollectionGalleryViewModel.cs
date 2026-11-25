@@ -251,14 +251,18 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     private GalleryImageItem CreateItem(GalleryImageRef imageRef)
     {
         var key = ImageKey.ForPath(imageRef.Identifier);
-        var thumbnailPath = _thumbnailService.GetExistingThumbnailPath(imageRef.Identifier);
+        var folder = _collection?.Folders?
+            .FirstOrDefault(f => string.Equals(f.Id, imageRef.FolderId, StringComparison.OrdinalIgnoreCase));
+        var thumbnailPath = folder != null
+            ? _thumbnailService.GetExistingThumbnailPath(folder, imageRef.Identifier)
+            : null;
 
         // Invalidate stale thumbnail when the source picture changed (modified & re-uploaded)
-        if (thumbnailPath != null && imageRef.LastModifiedUtc.HasValue &&
+        if (thumbnailPath != null && folder != null && imageRef.LastModifiedUtc.HasValue &&
             _previousModified.TryGetValue(imageRef.Identifier, out var previous) &&
             previous.HasValue && previous.Value != imageRef.LastModifiedUtc.Value)
         {
-            _thumbnailService.InvalidateThumbnail(imageRef.Identifier);
+            _thumbnailService.InvalidateThumbnail(folder, imageRef.Identifier);
             thumbnailPath = null;
             _previousModified[imageRef.Identifier] = imageRef.LastModifiedUtc;
         }
@@ -332,7 +336,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     public async Task ForceRefreshAsync()
     {
-        ResumeSession();
+        await RestartSessionAsync();
 
         if (_collection == null || _enumerator == null)
         {
@@ -628,5 +632,24 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
         _sessionCts?.Dispose();
         _sessionCts = new CancellationTokenSource();
+    }
+
+    /// <summary>
+    /// Ends the current session and starts a fresh one, then waits for any in-flight page load to
+    /// observe the cancellation. A refresh that merely resumed left the page that was already loading
+    /// running against the old scan: its rows were appended to the rebuilt list and could overwrite
+    /// the new one.
+    /// </summary>
+    private async Task RestartSessionAsync()
+    {
+        _sessionCts?.Cancel();
+        _sessionCts?.Dispose();
+        _sessionCts = new CancellationTokenSource();
+
+        // The cancelled page releases this in its own finally. Waiting for it means the refresh's
+        // LoadMoreAsync cannot fail its non-blocking acquire and leave an empty gallery instead. The
+        // wait is bounded in case a provider ignores cancellation and never returns.
+        if (await _loadLock.WaitAsync(TimeSpan.FromSeconds(5)))
+            _loadLock.Release();
     }
 }

@@ -108,7 +108,10 @@ public class WallpaperForegroundService : Service
             GetLogger().LogError(ex, "StartForeground failed — stopping service, watchdog will retry");
             try { AlarmReceiver.Schedule(this); } catch { }
             StopSelf();
-            return StartCommandResult.Sticky;
+
+            // Nothing is left to restart: the watchdog alarm is already scheduled, so asking Android
+            // to recreate this service only produced a second, duplicate start.
+            return StartCommandResult.NotSticky;
         }
 
         // Serialize reinitialization so two rapid OnStartCommand calls (e.g. alarm +

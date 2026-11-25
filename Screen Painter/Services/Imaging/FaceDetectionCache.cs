@@ -57,6 +57,13 @@ public class FaceDetectionCache
     private readonly SemaphoreSlim _gate = new(1, 1);
     private List<FaceDetectionEntry>? _entries;
 
+    /// <summary>
+    /// Set when the last load failed for a reason that is not corruption. While it is set, saves are
+    /// refused: the file still holds detections nobody could read, and overwriting it would turn one
+    /// transient IO failure into permanent data loss.
+    /// </summary>
+    private bool _loadFailed;
+
     /// <summary>Detections currently running, so a second caller for the same picture joins instead of repeating it.</summary>
     private readonly ConcurrentDictionary<string, Task<FaceDetectionResult?>> _inFlight = new();
 
@@ -295,6 +302,11 @@ public class FaceDetectionCache
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // Nothing may be cleared while the previous contents could not be read: the save below
+            // would replace a file that may still be recoverable with an empty list.
+            if (_loadFailed)
+                return;
+
             _entries = new List<FaceDetectionEntry>();
             await SaveUnlockedAsync(_entries).ConfigureAwait(false);
         }
@@ -356,19 +368,32 @@ public class FaceDetectionCache
                         _logger?.LogInformation("Dropped {Count} cached detections from a different model version", dropped);
 
                     _entries = parsed;
+                    _loadFailed = false;
                     return _entries;
                 }
 
                 QuarantineCorruptFile();
             }
         }
-        catch (Exception ex)
+        catch (JsonException ex)
         {
             _logger?.LogError(ex, "Failed to read face detection cache");
             QuarantineCorruptFile();
+            _loadFailed = false;
+        }
+        catch (Exception ex)
+        {
+            // Not corruption: a locked or briefly unreadable file must not cost every cached
+            // detection. Answer this call with nothing and keep the file; the next call retries the
+            // read instead of quarantining good data because one IO moment failed. Saves stay blocked
+            // until that retry succeeds, so this cannot silently overwrite the unread file.
+            _logger?.LogError(ex, "Failed to read face detection cache — retrying later");
+            _loadFailed = true;
+            return new List<FaceDetectionEntry>();
         }
 
         _entries = new List<FaceDetectionEntry>();
+        _loadFailed = false;
         return _entries;
     }
 
@@ -407,6 +432,14 @@ public class FaceDetectionCache
 
     private async Task SaveUnlockedAsync(List<FaceDetectionEntry> entries)
     {
+        // A read failure that was not corruption left data nobody could read. Saving now would
+        // replace it with only what this session knows, so writes wait for a successful reload.
+        if (_loadFailed)
+        {
+            _logger?.LogWarning("Skipping face detection cache save — the previous read failed and the file was not overwritten");
+            return;
+        }
+
         try
         {
             var directory = Path.GetDirectoryName(_filePath);

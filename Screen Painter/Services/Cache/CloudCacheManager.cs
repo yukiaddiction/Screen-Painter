@@ -21,9 +21,6 @@ public class CloudCacheManager : ICacheManager
     private readonly IRecentImageHistory _recentHistory;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refillsInProgress = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> RefillLocks = new();
-    private DateTime _lastCacheSizeCheck = DateTime.MinValue;
-    private readonly object _cacheSizeCheckLock = new();
-    private static readonly TimeSpan CacheSizeCheckInterval = TimeSpan.FromMinutes(1);
 
     /// <summary>
     /// Minimum file size worth analysing for a face. Guards against half-written downloads and
@@ -134,7 +131,7 @@ public class CloudCacheManager : ICacheManager
             _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
                 collection.Name, prefillStarted ? "started" : "already in progress");
 
-            var localFolder = collection.Folders?.FirstOrDefault(f => f.Type == StorageType.Local);
+            var localFolder = collection.Folders?.FirstOrDefault(f => f.IsActive && f.Type == StorageType.Local);
             if (localFolder != null)
             {
                 var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
@@ -478,15 +475,13 @@ public class CloudCacheManager : ICacheManager
         }
     }
 
-    private void EnforceCacheSizeLimit(string cacheDir)    {
-        lock (_cacheSizeCheckLock)
-        {
-            var now = DateTime.UtcNow;
-            if (now - _lastCacheSizeCheck < CacheSizeCheckInterval)
-                return;
-            _lastCacheSizeCheck = now;
-        }
-
+    /// <summary>
+    /// Keeps the whole cloud cache under the configured limit. Runs after every completed download:
+    /// a download is exactly what can push the cache over the limit, and the removed once-a-minute
+    /// throttle let a download that crossed the limit wait before anything was evicted.
+    /// </summary>
+    private void EnforceCacheSizeLimit(string cacheDir)
+    {
         try
         {
             long totalSize = 0;
@@ -511,24 +506,33 @@ public class CloudCacheManager : ICacheManager
 
             allFiles.Sort((a, b) => a.CreationTime.CompareTo(b.CreationTime));
             int evicted = 0;
+            long freedBytes = 0;
             foreach (var file in allFiles)
             {
                 try
                 {
+                    // Read the size before deleting: the log used to derive "freed" from the final
+                    // total, which reports the space still left under the limit, not what was freed.
+                    long size = file.Length;
                     file.Delete();
-                    totalSize -= file.Length;
+                    totalSize -= size;
+                    freedBytes += size;
                     evicted++;
                 }
                 catch (IOException)
                 {
                     // File in use or already deleted — skip it this round.
                 }
+                catch (UnauthorizedAccessException)
+                {
+                    // Not ours to delete — keep walking instead of aborting the eviction.
+                }
                 if (totalSize <= AppConstants.MaxCacheSizeBytes)
                     break;
             }
 
-            _logger.LogInformation("Cache eviction: freed {Count} files ({Size}MB) to stay under limit",
-                evicted, (AppConstants.MaxCacheSizeBytes - totalSize) / (1024 * 1024));
+            _logger.LogInformation("Cache eviction: deleted {Count} files, freed {Size}MB to stay under limit",
+                evicted, freedBytes / (1024 * 1024));
         }
         catch (Exception ex)
         {

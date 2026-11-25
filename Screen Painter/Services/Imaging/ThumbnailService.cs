@@ -16,8 +16,8 @@ namespace Screen_Painter.Services.Imaging;
 
 public interface IThumbnailService
 {
-    string? GetExistingThumbnailPath(string identifier);
-    void InvalidateThumbnail(string identifier);
+    string? GetExistingThumbnailPath(FolderSource folder, string identifier);
+    void InvalidateThumbnail(FolderSource folder, string identifier);
     (int Width, int Height)? GetImageDimensions(string path);
     Task<string?> GetOrCreateThumbnailAsync(FolderSource folder, string identifier, CancellationToken ct = default);
     Task<string?> GetOrCreatePreviewAsync(FolderSource folder, string identifier, CancellationToken ct = default);
@@ -50,32 +50,53 @@ public class ThumbnailService : IThumbnailService
         return dir;
     }
 
-    private static string GetCachePath(string dirName, string identifier)
+    private static string GetCachePath(string dirName, FolderSource folder, string identifier)
     {
-        return Path.Combine(GetCacheDir(dirName), $"{ImageKey.ForPath(identifier)}.jpg");
+        return Path.Combine(GetCacheDir(dirName), $"{GetCacheKey(folder, identifier)}.jpg");
     }
 
-    public string? GetExistingThumbnailPath(string identifier)
+    /// <summary>
+    /// The file name for one picture's cached copy. The folder is part of the key because the same
+    /// identifier can exist in two accounts (or two local folders), and the source's last-write time
+    /// is part of it so an edited picture never keeps showing its old thumbnail.
+    /// </summary>
+    private static string GetCacheKey(FolderSource folder, string identifier)
     {
-        if (string.IsNullOrEmpty(identifier))
+        long lastModifiedTicks = 0;
+        try
+        {
+            if (!identifier.StartsWith("content://", StringComparison.OrdinalIgnoreCase) && File.Exists(identifier))
+                lastModifiedTicks = File.GetLastWriteTimeUtc(identifier).Ticks;
+        }
+        catch
+        {
+            // Unreadable local file — fall back to the identifier alone rather than failing the cache.
+        }
+
+        return ImageKey.Compute($"{folder.Id}|{identifier}|{lastModifiedTicks}");
+    }
+
+    public string? GetExistingThumbnailPath(FolderSource folder, string identifier)
+    {
+        if (folder == null || string.IsNullOrEmpty(identifier))
             return null;
 
-        var path = GetCachePath(ThumbsDirName, identifier);
+        var path = GetCachePath(ThumbsDirName, folder, identifier);
         return File.Exists(path) ? path : null;
     }
 
-    public void InvalidateThumbnail(string identifier)
+    public void InvalidateThumbnail(FolderSource folder, string identifier)
     {
-        if (string.IsNullOrEmpty(identifier))
+        if (folder == null || string.IsNullOrEmpty(identifier))
             return;
 
         try
         {
-            var thumbPath = GetCachePath(ThumbsDirName, identifier);
+            var thumbPath = GetCachePath(ThumbsDirName, folder, identifier);
             if (File.Exists(thumbPath))
                 File.Delete(thumbPath);
 
-            var previewPath = GetCachePath(PreviewsDirName, identifier);
+            var previewPath = GetCachePath(PreviewsDirName, folder, identifier);
             if (File.Exists(previewPath))
                 File.Delete(previewPath);
         }
@@ -198,7 +219,7 @@ public class ThumbnailService : IThumbnailService
         if (string.IsNullOrEmpty(identifier))
             return null;
 
-        var destPath = GetCachePath(dirName, identifier);
+        var destPath = GetCachePath(dirName, folder, identifier);
         if (File.Exists(destPath))
             return destPath;
 
@@ -214,7 +235,9 @@ public class ThumbnailService : IThumbnailService
             if (provider == null)
                 return null;
 
-            var tmpPath = destPath + ".tmp";
+            // One unique name per job: two tiles for the same picture used to share a single ".tmp"
+            // file, so one job could delete the file the other was still writing.
+            var tmpPath = destPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var sourceStream = await provider.DownloadImageStreamAsync(folder, identifier, ct).ConfigureAwait(false))
@@ -290,13 +313,34 @@ public class ThumbnailService : IThumbnailService
         // thumbnail has to be rotated before it is written or every portrait picture shows sideways.
         var bitmap = ImageOrientation.Apply(decoded, ImageOrientation.ReadFile(sourcePath));
 
+        // Compressed to a private temporary name and moved into place only once it is complete: a
+        // failed compression used to leave a truncated JPEG at the final name, which File.Exists then
+        // served as a valid thumbnail forever.
+        var outputPath = destPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+
         try
         {
-            using var output = File.Create(destPath);
-            return bitmap.Compress(Android.Graphics.Bitmap.CompressFormat.Jpeg!, 80, output);
+            using (var output = File.Create(outputPath))
+            {
+                if (!bitmap.Compress(Android.Graphics.Bitmap.CompressFormat.Jpeg!, 80, output))
+                    return false;
+            }
+
+            File.Move(outputPath, destPath, overwrite: true);
+            return true;
         }
         finally
         {
+            try
+            {
+                if (File.Exists(outputPath))
+                    File.Delete(outputPath);
+            }
+            catch
+            {
+                // Ignore temp cleanup failures
+            }
+
             bitmap.Recycle();
             bitmap.Dispose();
         }

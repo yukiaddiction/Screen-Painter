@@ -459,16 +459,16 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
             return;
 
         // Instant low-res preview while the high-res version is prepared
-        if (string.IsNullOrEmpty(PreviewImageSource) || !File.Exists(PreviewImageSource))
+        var folder = _currentCollection.Folders?.FirstOrDefault(f => string.Equals(f.Id, _folderId, StringComparison.OrdinalIgnoreCase));
+        if (folder != null && (string.IsNullOrEmpty(PreviewImageSource) || !File.Exists(PreviewImageSource)))
         {
-            var thumb = _thumbnailService.GetExistingThumbnailPath(_identifier);
+            var thumb = _thumbnailService.GetExistingThumbnailPath(folder, _identifier);
             if (thumb != null)
             {
                 PreviewImageSource = thumb;
             }
         }
 
-        var folder = _currentCollection.Folders?.FirstOrDefault(f => string.Equals(f.Id, _folderId, StringComparison.OrdinalIgnoreCase));
         if (folder == null)
             return;
 

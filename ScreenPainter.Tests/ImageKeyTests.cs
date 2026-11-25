@@ -42,10 +42,25 @@ public class ImageKeyTests
     public void ForPath_CachedFileNamedByKey_ReturnsKeyFromFileName()
     {
         var sourceKey = ImageKey.Compute("https://example.com/photos/cat.jpg");
-        var cachedPath = $"/data/cache/collection_cache/col-1/{sourceKey}.jpg";
+        var cacheRoot = Path.Combine(Path.GetTempPath(), "sp-cache-root");
+        var cachedPath = Path.Combine(cacheRoot, "collection_cache", "col-1", $"{sourceKey}.jpg");
 
-        Assert.Equal(sourceKey, ImageKey.ForPath(cachedPath));
+        Assert.Equal(sourceKey, ImageKey.ForPath(cachedPath, cacheRoot));
     }
+
+    [Fact]
+    public void ForPath_KeyNamedFileOutsideTheCacheRoot_IsHashedAsAPath()
+    {
+        // A user's own photo that happens to be named with 64 hex characters is just a photo.
+        var sourceKey = ImageKey.Compute("https://example.com/photos/cat.jpg");
+        var cacheRoot = Path.Combine(Path.GetTempPath(), "sp-cache-root");
+        var userPhoto = Path.Combine(Path.GetTempPath(), "Pictures", $"{sourceKey}.jpg");
+
+        Assert.Equal(ImageKey.Compute(userPhoto), ImageKey.ForPath(userPhoto, cacheRoot));
+        Assert.Equal(ImageKey.Compute(cachedPathWithoutRoot(sourceKey)), ImageKey.ForPath(cachedPathWithoutRoot(sourceKey)));
+    }
+
+    private static string cachedPathWithoutRoot(string key) => $"/data/cache/collection_cache/col-1/{key}.jpg";
 
     [Fact]
     public void ForPath_RegularLocalFile_ReturnsHashOfFullPath()

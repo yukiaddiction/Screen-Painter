@@ -24,6 +24,8 @@ public interface IFramingOverrideService
 public class FramingOverrideService : JsonFileRepository, IFramingOverrideService
 {
     private List<ImageFramingOverride>? _cache;
+    private int _cacheVersion;
+    private readonly object _cacheStateLock = new();
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private readonly IAutoFramingService? _autoFraming;
 
@@ -35,14 +37,36 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
     private async Task<List<ImageFramingOverride>> GetAllAsync()
     {
-        if (_cache != null)
-            return _cache;
+        lock (_cacheStateLock)
+        {
+            if (_cache != null)
+                return _cache;
+        }
 
         await _cacheLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            _cache ??= await ReadAsync<ImageFramingOverride>().ConfigureAwait(false);
-            return _cache;
+            int version;
+            lock (_cacheStateLock)
+            {
+                if (_cache != null)
+                    return _cache;
+
+                version = _cacheVersion;
+            }
+
+            var loaded = await ReadAsync<ImageFramingOverride>().ConfigureAwait(false);
+
+            // Published only when no write invalidated the file while the read was in flight. The old
+            // code cached whatever the read returned even if a save had replaced the file meanwhile,
+            // so one slow read could put a stale list back permanently.
+            lock (_cacheStateLock)
+            {
+                if (version == _cacheVersion)
+                    _cache = loaded;
+            }
+
+            return loaded;
         }
         finally
         {
@@ -147,11 +171,19 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
     public async Task<ImageFramingConfig> ResolveFramingAsync(WallpaperCollection collection, string? imagePath, string? detectionKey = null)
     {
+        // The apply path can be reached without a collection (for example from a receiver wake-up).
+        // Framing is optional there, but dereferencing it used to be a NullReferenceException that
+        // aborted the whole apply.
+        if (collection == null)
+            return new ImageFramingConfig();
+
         var resolved = collection.FramingConfig ?? new ImageFramingConfig();
 
         if (!string.IsNullOrEmpty(imagePath))
         {
-            var key = Imaging.ImageKey.ForPath(imagePath);
+            // The cache root makes ForPath trust the key embedded in a cloud cache file name; a local
+            // file whose name merely looks like a hash is hashed normally instead.
+            var key = Imaging.ImageKey.ForPath(imagePath, FileSystem.CacheDirectory);
             var overrideConfig = await GetOverrideAsync(collection.Id, key).ConfigureAwait(false);
             if (overrideConfig != null)
                 resolved = overrideConfig;
@@ -167,6 +199,10 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
     private void InvalidateCache()
     {
-        _cache = null;
+        lock (_cacheStateLock)
+        {
+            _cache = null;
+            _cacheVersion++;
+        }
     }
 }
