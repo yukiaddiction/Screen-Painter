@@ -148,18 +148,12 @@ public class WebDavStorageProvider : IStorageProvider
         _logger = loggerFactory?.CreateLogger<WebDavStorageProvider>() ?? NullLogger<WebDavStorageProvider>.Instance;
     }
 
-    private static string? GetOriginHost(string url)
-    {
-        try
-        {
-            var uri = new Uri(url);
-            return $"{uri.Scheme}://{uri.Host}:{uri.Port}";
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <summary>
+    /// The origin this account is anchored to. Every request URL is measured against it, never
+    /// against itself — see <see cref="WebDavHrefPolicy"/>.
+    /// </summary>
+    private static Uri? GetAccountOrigin(FolderSource folderSource)
+        => WebDavHrefPolicy.GetOrigin(NormalizeWebDavUrl(folderSource.PathOrUrl));
 
     private static bool IsLoopbackHost(string url)
     {
@@ -196,7 +190,7 @@ public class WebDavStorageProvider : IStorageProvider
 
         try
         {
-            var (response, contentString, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, username, password);
+            var (response, contentString, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, WebDavHrefPolicy.GetOrigin(normalizedUrl), username, password);
             using (response)
             {
                 result.StatusCode = (int)response.StatusCode;
@@ -259,7 +253,7 @@ public class WebDavStorageProvider : IStorageProvider
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
             string normalizedUrl = NormalizeWebDavUrl(folderSource.PathOrUrl);
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password);
 
             sb.AppendLine($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
             sb.AppendLine($"Final Resolved URL: {finalUrl}");
@@ -286,8 +280,9 @@ public class WebDavStorageProvider : IStorageProvider
                 var href = hrefNode?.Value;
                 if (string.IsNullOrEmpty(href)) continue;
 
-                var baseUri = new Uri(finalUrl.EndsWith('/') ? finalUrl : finalUrl + "/");
-                var fullUri = new Uri(baseUri, href).ToString();
+                // An href outside the account's origin is not a picture this account owns.
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                if (fullUri is null) continue;
                 var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
                 var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
 
@@ -360,6 +355,7 @@ public class WebDavStorageProvider : IStorageProvider
 
     private static async Task<(HttpResponseMessage response, string content, string finalUrl)> SendWebDavPropfindAsync(
         string targetUrl,
+        Uri? accountOrigin,
         string username,
         string password)
     {
@@ -369,7 +365,6 @@ public class WebDavStorageProvider : IStorageProvider
         {
             string currentUrl = targetUrl;
             int maxRedirects = AppConstants.MaxHttpRedirects;
-            var originHost = GetOriginHost(targetUrl);
 
             for (int i = 0; i < maxRedirects; i++)
             {
@@ -382,7 +377,7 @@ public class WebDavStorageProvider : IStorageProvider
 
                     // Only forward Basic auth to the same origin. A cross-origin
                     // redirect must not receive our credentials.
-                    if (GetOriginHost(currentUrl) == originHost)
+                    if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(request, username, password);
 
                     response = await HttpClient.SendAsync(request);
@@ -394,7 +389,7 @@ public class WebDavStorageProvider : IStorageProvider
                     var bodylessRequest = new HttpRequestMessage(new HttpMethod("PROPFIND"), currentUrl);
                     bodylessRequest.Headers.Add("Depth", "1");
 
-                    if (GetOriginHost(currentUrl) == originHost)
+                    if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(bodylessRequest, username, password);
 
                     response?.Dispose();
@@ -415,6 +410,12 @@ public class WebDavStorageProvider : IStorageProvider
                         var baseUri = new Uri(currentUrl);
                         currentUrl = new Uri(baseUri, redirectLocation).ToString();
                         if (!currentUrl.EndsWith('/')) currentUrl += "/";
+
+                        // A redirect out of the account's origin is refused: following it would
+                        // either hand the credentials to another host or downgrade them to http.
+                        if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
+                            throw new HttpRequestException("WebDAV redirect left the account's origin.");
+
                         continue;
                     }
                 }
@@ -426,7 +427,7 @@ public class WebDavStorageProvider : IStorageProvider
                 {
                     var bodylessRequest = new HttpRequestMessage(new HttpMethod("PROPFIND"), currentUrl);
                     bodylessRequest.Headers.Add("Depth", "1");
-                    if (GetOriginHost(currentUrl) == originHost)
+                    if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(bodylessRequest, username, password);
 
                     var bodylessResponse = await HttpClient.SendAsync(bodylessRequest);
@@ -502,7 +503,7 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -523,8 +524,9 @@ public class WebDavStorageProvider : IStorageProvider
                 var href = hrefNode?.Value;
                 if (string.IsNullOrEmpty(href)) continue;
 
-                var baseUri = new Uri(finalUrl.EndsWith('/') ? finalUrl : finalUrl + "/");
-                var fullUri = new Uri(baseUri, href).ToString();
+                // An href outside the account's origin is not a picture this account owns.
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                if (fullUri is null) continue;
 
                 bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
 
@@ -587,7 +589,7 @@ public class WebDavStorageProvider : IStorageProvider
         ExceptionDispatchInfo? scanFailure = null;
         try
         {
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, GetAccountOrigin(folderSource), username, password);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -621,8 +623,9 @@ public class WebDavStorageProvider : IStorageProvider
                 var href = hrefNode?.Value;
                 if (string.IsNullOrEmpty(href)) continue;
 
-                var baseUri = new Uri(finalUrl.EndsWith('/') ? finalUrl : finalUrl + "/");
-                var fullUri = new Uri(baseUri, href).ToString();
+                // An href outside the account's origin is not a picture this account owns.
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                if (fullUri is null) continue;
 
                 bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
 
@@ -677,7 +680,7 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, username, password);
+            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password);
             using (response)
             {
                 if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
@@ -696,8 +699,8 @@ public class WebDavStorageProvider : IStorageProvider
 
                 if (isCollection && !string.IsNullOrEmpty(href))
                 {
-                    var baseUri = new Uri(finalUrl.EndsWith('/') ? finalUrl : finalUrl + "/");
-                    var fullUri = new Uri(baseUri, href).ToString();
+                    var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                    if (fullUri is null) continue;
 
                     if (!string.Equals(fullUri.TrimEnd('/'), targetUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                     {
@@ -723,18 +726,27 @@ public class WebDavStorageProvider : IStorageProvider
         await semaphore.WaitAsync();
         try
         {
+            var accountOrigin = GetAccountOrigin(folderSource);
+
+            // The identifier came from a listing, so its host is server-chosen. Fetching a foreign
+            // one would hand this account's Basic credentials to whatever host the listing named.
+            if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, imageIdentifier))
+            {
+                _logger.LogWarning("Refused WebDAV download outside the account's origin — {Url}", imageIdentifier);
+                return null;
+            }
+
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
             string currentUrl = imageIdentifier;
             int maxRedirects = AppConstants.MaxHttpRedirects;
-            var originHost = GetOriginHost(imageIdentifier);
 
             for (int i = 0; i < maxRedirects; i++)
             {
                 var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
-                // Only forward Basic auth within the same origin.
-                bool sameOrigin = GetOriginHost(currentUrl) == originHost;
+                // Only forward Basic auth within the account's own origin.
+                bool sameOrigin = WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl);
                 if (sameOrigin)
                     AddBasicAuth(request, username, password);
 
@@ -761,6 +773,13 @@ public class WebDavStorageProvider : IStorageProvider
                     if (loc != null)
                     {
                         currentUrl = new Uri(new Uri(currentUrl), loc).ToString();
+
+                        if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
+                        {
+                            _logger.LogWarning("Refused WebDAV redirect outside the account's origin — {Url}", currentUrl);
+                            return null;
+                        }
+
                         continue;
                     }
                 }

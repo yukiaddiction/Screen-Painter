@@ -44,6 +44,7 @@
     <Compile Include="..\Screen Painter\Services\Imaging\WallpaperSurfaceSize.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\IFaceDetector.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\FaceDetectionCache.cs" />
+    <Compile Include="..\Screen Painter\Services\Storage\WebDavHrefPolicy.cs" />
   </ItemGroup>
 
 </Project>
