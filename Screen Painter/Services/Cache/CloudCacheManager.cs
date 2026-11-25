@@ -20,6 +20,7 @@ public class CloudCacheManager : ICacheManager
     private readonly IAutoFramingService? _autoFraming;
     private readonly IRecentImageHistory _recentHistory;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refillsInProgress = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> RefillLocks = new();
     private DateTime _lastCacheSizeCheck = DateTime.MinValue;
     private readonly object _cacheSizeCheckLock = new();
     private static readonly TimeSpan CacheSizeCheckInterval = TimeSpan.FromMinutes(1);
@@ -62,25 +63,32 @@ public class CloudCacheManager : ICacheManager
     public Task<List<string>> GetCachedImagesAsync(string collectionId)
     {
         var cacheDir = GetCollectionCacheDir(collectionId);
-        if (Directory.Exists(cacheDir))
-        {
-            var files = Directory.GetFiles(cacheDir).ToList();
-            return Task.FromResult(files);
-        }
-        return Task.FromResult(new List<string>());
+        return Task.FromResult(GetCachedImageFiles(cacheDir).ToList());
     }
 
     public async Task PreCacheCollectionAsync(WallpaperCollection collection, int targetCacheCount = 10)
     {
-        var cacheDir = GetCollectionCacheDir(collection.Id);
-        var existingFiles = Directory.GetFiles(cacheDir);
+        // A gallery pre-load and a rotation that found the cache empty can ask for the same
+        // collection at the same time. Without this they write the same files and race each other
+        // over the renames, and one of them dies on a file the other just moved.
+        var gate = RefillLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var cacheDir = GetCollectionCacheDir(collection.Id);
+            var existingFiles = GetCachedImageFiles(cacheDir);
 
-        if (existingFiles.Length >= targetCacheCount)
-            return;
+            if (existingFiles.Length >= targetCacheCount)
+                return;
 
-        var needed = targetCacheCount - existingFiles.Length;
-        _logger.LogInformation("Cache prefill — collection: {Name}, downloading: {Count} images", collection.Name, needed);
-        await DownloadRandomCloudImagesAsync(collection, needed);
+            var needed = targetCacheCount - existingFiles.Length;
+            _logger.LogInformation("Cache prefill — collection: {Name}, downloading: {Count} images", collection.Name, needed);
+            await DownloadRandomCloudImagesAsync(collection, needed);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async Task<string?> PopNextCachedImageAsync(WallpaperCollection collection)
@@ -97,7 +105,7 @@ public class CloudCacheManager : ICacheManager
         Func<string, bool> isAcceptable)
     {
         var cacheDir = GetCollectionCacheDir(collection.Id);
-        var allCachedFiles = Directory.GetFiles(cacheDir);
+        var allCachedFiles = GetCachedImageFiles(cacheDir);
         if (allCachedFiles.Length == 0)
         {
             bool prefillStarted = _refillsInProgress.TryAdd(collection.Id, true);
@@ -178,7 +186,7 @@ public class CloudCacheManager : ICacheManager
     public Task RefillCacheQueueAsync(WallpaperCollection collection, int targetCacheCount = 10)
     {
         var cacheDir = GetCollectionCacheDir(collection.Id);
-        var currentCount = Directory.GetFiles(cacheDir).Length;
+        var currentCount = GetCachedImageFiles(cacheDir).Length;
 
         if (currentCount < targetCacheCount)
         {
@@ -313,6 +321,7 @@ public class CloudCacheManager : ICacheManager
 
             var localFileName = $"{ImageKey.Compute(chosenId)}{extension}";
             var targetPath = Path.Combine(cacheDir, localFileName);
+            var partPath = targetPath + ".part";
 
             if (File.Exists(targetPath))
             {
@@ -331,12 +340,17 @@ public class CloudCacheManager : ICacheManager
                     continue;
                 }
 
-                using (var localStream = File.Create(targetPath))
+                // Written beside the final name and renamed on success. A transfer that died
+                // mid-body used to leave a truncated file that looked exactly like a finished
+                // download; the rename is what makes "the file exists" mean "the file is whole".
+                using (var localStream = File.Create(partPath))
                 {
                     await stream.CopyToAsync(localStream);
                     // Flush before anything reads the file back; MediaPipe must see complete bytes.
                     await localStream.FlushAsync();
                 }
+
+                File.Move(partPath, targetPath, overwrite: true);
 
                 downloaded++;
                 await WarmAutoFramingAsync(targetPath, chosenId, collection);
@@ -347,13 +361,29 @@ public class CloudCacheManager : ICacheManager
                 failed++;
                 // A transfer that dies mid-body leaves a truncated file behind; it would be served
                 // as a wallpaper later, so drop it rather than keep a half picture.
-                TryDeletePartialDownload(targetPath);
+                TryDeletePartialDownload(partPath);
                 _logger.LogWarning(ex, "Failed to download image {Id} from the cloud provider", chosenId);
             }
         }
 
         _logger.LogInformation("Cache refill finished — collection: {Name}, downloaded: {Downloaded}, already cached: {Cached}, no candidate: {NoCandidate}, failed: {Failed}",
             collection.Name, downloaded, alreadyCached, noIdentifier, failed);
+    }
+
+    /// <summary>
+    /// The files in a cache directory that are usable pictures. A half-written download is not a
+    /// picture: counting one made the refill believe the cache was full, and handing one to the
+    /// wallpaper service produced a broken bitmap.
+    /// </summary>
+    private static string[] GetCachedImageFiles(string cacheDir)
+    {
+        if (!Directory.Exists(cacheDir))
+            return Array.Empty<string>();
+
+        return Directory.GetFiles(cacheDir)
+            .Where(path => Screen_Painter.Services.Storage.ImageExtensions.Valid
+                .Contains(Path.GetExtension(path).ToLowerInvariant()))
+            .ToArray();
     }
 
     private static void TryDeletePartialDownload(string path)
