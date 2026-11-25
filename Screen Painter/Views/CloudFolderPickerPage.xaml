@@ -37,7 +37,7 @@
         </VerticalStackLayout>
 
         <!-- Subfolder Directory Listing -->
-        <RefreshView Grid.Row="1" IsRefreshing="{Binding IsBusy}">
+        <RefreshView Grid.Row="1" IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}">
             <CollectionView ItemsSource="{Binding Subfolders}">
                 <CollectionView.EmptyView>
                     <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="{StaticResource SectionSpacing}" Padding="{StaticResource EmptyStatePadding}">

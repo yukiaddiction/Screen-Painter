@@ -49,6 +49,12 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
     public TaskCompletionSource<FolderSource?>? TaskCompletionSource { get; set; }
 
     public ICommand SelectFolderCommand { get; }
+
+    /// <summary>
+    /// Backs the listing's pull-to-refresh. Without a command the spinner had nothing to run and
+    /// nothing to clear it, so a single pull left it spinning over the folder list forever.
+    /// </summary>
+    public ICommand RefreshCommand { get; }
     public ICommand OpenSubfolderCommand { get; }
     public ICommand NavigateUpCommand { get; }
     public ICommand TestConnectionCommand { get; }
@@ -66,6 +72,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         Title = "Browse Cloud Directory";
 
         SelectFolderCommand = new AsyncCommand(async () => await SelectFolderAsync());
+        RefreshCommand = new AsyncCommand(async () => await RefreshAsync());
         OpenSubfolderCommand = new AsyncCommand<string>(async (path) => await OpenSubfolderAsync(path));
         NavigateUpCommand = new AsyncCommand(async () => await NavigateUpAsync());
         TestConnectionCommand = new AsyncCommand(async () => await RunDiagnosticsAsync());
@@ -142,6 +149,27 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    /// <summary>Reloads the current directory for the pull-to-refresh gesture.</summary>
+    private async Task RefreshAsync()
+    {
+        IsRefreshing = true;
+        try
+        {
+            if (string.IsNullOrEmpty(CurrentUrl))
+                return;
+
+            await LoadFoldersAsync(CurrentUrl);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CloudFolderPicker Refresh Error]: {ex.Message}");
+        }
+        finally
+        {
+            IsRefreshing = false;
         }
     }
 
