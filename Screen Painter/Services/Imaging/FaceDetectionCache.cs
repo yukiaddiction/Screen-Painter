@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -56,6 +57,9 @@ public class FaceDetectionCache
     private readonly SemaphoreSlim _gate = new(1, 1);
     private List<FaceDetectionEntry>? _entries;
 
+    /// <summary>Detections currently running, so a second caller for the same picture joins instead of repeating it.</summary>
+    private readonly ConcurrentDictionary<string, Task<FaceDetectionResult?>> _inFlight = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public FaceDetectionCache(string filePath, ILogger logger, TimeSpan ttl, int maxEntries)
@@ -98,6 +102,45 @@ public class FaceDetectionCache
         if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath))
             return null;
 
+        // Two callers can ask for the same picture at the same moment (a fast apply racing the
+        // cache refill). They share one detection instead of running the model twice over the same
+        // bitmap and writing the result twice.
+        string flightKey = detectionKey + "|" + FaceDetectorModel.Version;
+        while (true)
+        {
+            if (_inFlight.TryGetValue(flightKey, out var running))
+                return await running.ConfigureAwait(false);
+
+            var completion = new TaskCompletionSource<FaceDetectionResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_inFlight.TryAdd(flightKey, completion.Task))
+                continue;
+
+            try
+            {
+                var detected = await DetectAndStoreAsync(detectionKey, imagePath, options, detector, cancellationToken)
+                    .ConfigureAwait(false);
+                completion.TrySetResult(detected);
+                return detected;
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetException(ex);
+                throw;
+            }
+            finally
+            {
+                _inFlight.TryRemove(flightKey, out _);
+            }
+        }
+    }
+
+    private async Task<FaceDetectionResult?> DetectAndStoreAsync(
+        string detectionKey,
+        string imagePath,
+        AutoFramingOptions options,
+        IFaceDetector detector,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var info = new FileInfo(imagePath);
@@ -156,7 +199,7 @@ public class FaceDetectionCache
             return null;
 
         var prefix = detectionKey + "|";
-        var entries = await LoadAsync().ConfigureAwait(false);
+        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
         var cutoff = DateTime.UtcNow - _ttl;
 
         var match = entries
@@ -188,7 +231,7 @@ public class FaceDetectionCache
         if (key.Length == 0)
             return null;
 
-        var entries = await LoadAsync().ConfigureAwait(false);
+        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
         var cutoff = DateTime.UtcNow - _ttl;
 
         var match = entries.FirstOrDefault(e =>
@@ -263,17 +306,28 @@ public class FaceDetectionCache
 
     public async Task<int> CountAsync()
     {
-        var entries = await LoadAsync().ConfigureAwait(false);
+        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
         var cutoff = DateTime.UtcNow - _ttl;
         return entries.Count(e => e.DetectedAtUtc >= cutoff);
     }
 
-    private async Task<List<FaceDetectionEntry>> LoadAsync()
+    /// <summary>
+    /// A private copy of the entries, taken while the gate is held.
+    ///
+    /// <para>
+    /// The reader used to receive the shared list and the gate was released immediately, so LINQ
+    /// could enumerate it while StoreAsync or ClearAsync mutated it under the lock: the classic
+    /// "collection was modified" crash, and a torn view of the cache. Copying under the lock costs
+    /// one allocation per lookup and removes the whole class of race.
+    /// </para>
+    /// </summary>
+    private async Task<List<FaceDetectionEntry>> LoadSnapshotAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await LoadUnlockedAsync().ConfigureAwait(false);
+            var entries = await LoadUnlockedAsync().ConfigureAwait(false);
+            return new List<FaceDetectionEntry>(entries);
         }
         finally
         {
