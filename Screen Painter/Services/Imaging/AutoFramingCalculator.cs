@@ -98,7 +98,15 @@ public static class AutoFramingCalculator
         // can usually reach anyway; below it a screen edge would show through. The user's own zoom
         // stays a fine-tune multiplier on top of that, exactly as it was, so a hand-set zoom still
         // magnifies the framing the editor previewed.
-        double scale = baseFillScale * Math.Max(1.0, baseConfig.Scale);
+        //
+        // A non-finite zoom (NaN or infinity, which a hand-edited or corrupted config can carry)
+        // would poison every later computation and reach the wallpaper service as a NaN matrix, so
+        // it is treated as "no zoom" rather than propagated.
+        double zoom = 1.0;
+        if (double.IsFinite(baseConfig.Scale) && baseConfig.Scale > 1.0)
+            zoom = baseConfig.Scale;
+
+        double scale = baseFillScale * zoom;
 
         double scaledW = imageW * scale;
         double scaledH = imageH * scale;

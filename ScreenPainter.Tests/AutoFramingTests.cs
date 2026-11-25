@@ -51,6 +51,34 @@ public class AutoFramingTests
         Assert.Null(Compute(1000, 1500, Array.Empty<FaceBox>()));
     }
 
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(0.5)]
+    public void ANonFiniteOrSubOneZoom_IsTreatedAsNoZoom(double zoom)
+    {
+        // A hand-edited or corrupted config could carry NaN; it used to flow through every
+        // calculation and reach the wallpaper service as a NaN scale matrix.
+        var config = Compute(1000, 1500, new[] { Face(0.40, 0.30, 0.20, 0.15) },
+            new ImageFramingConfig { Scale = zoom });
+
+        Assert.NotNull(config);
+        Assert.True(double.IsFinite(config!.Scale), "scale must be finite");
+        Assert.Equal(1.0, config.Scale, 9);
+        Assert.True(double.IsFinite(config.OffsetX) && double.IsFinite(config.OffsetY), "offsets must be finite");
+    }
+
+    [Fact]
+    public void AUserZoomAboveOne_IsStillHonoured()
+    {
+        var config = Compute(1000, 1500, new[] { Face(0.40, 0.30, 0.20, 0.15) },
+            new ImageFramingConfig { Scale = 1.5 });
+
+        Assert.NotNull(config);
+        Assert.Equal(1.5, config!.Scale, 9);
+    }
+
     [Fact]
     public void AFillThatLandsOneUlpShortOfTheSurface_DoesNotThrow()
     {

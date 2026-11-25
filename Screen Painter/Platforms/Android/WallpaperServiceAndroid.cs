@@ -270,7 +270,9 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         float scaleY = (float)targetHeight / source.Height;
         float baseScale = Math.Max(scaleX, scaleY);
 
-        float userScale = (float)config.Scale;
+        // Same rule as the calculator: a non-finite or sub-1 zoom means "no zoom". A NaN here
+        // reaches Skia as a NaN matrix and renders nothing at all.
+        float userScale = double.IsFinite(config.Scale) && config.Scale > 1.0 ? (float)config.Scale : 1f;
         float finalScale = baseScale * userScale;
 
         float dx = (targetWidth - (source.Width * finalScale)) / 2f + (float)config.OffsetX;
