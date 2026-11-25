@@ -448,6 +448,78 @@ public class WallpaperForegroundService : Service
         return packages;
     }
 
+    /// <summary>
+    /// The package that most recently came to the foreground inside <paramref name="window"/>.
+    ///
+    /// <para>
+    /// Launchers are included unless <paramref name="excludeLaunchers"/> is set, because the
+    /// caller has to be able to see that the launcher itself is what is on screen — that is the
+    /// difference between "the user went home" and "an app is in front".
+    /// </para>
+    ///
+    /// <para>
+    /// This reads <c>UsageEvents</c> rather than <c>QueryUsageStats</c>. The latter's Daily
+    /// interval ignores the requested range and reports whole-day buckets, so its answer was
+    /// "some app you used today" no matter when the question was asked: pressing home from the
+    /// launcher looked like leaving an app, and the Hide rotation fired every single time.
+    /// </para>
+    /// </summary>
+    private string? GetLastForegroundPackage(TimeSpan window, bool excludeLaunchers)
+    {
+        var usageStatsManager = (UsageStatsManager?)GetSystemService(UsageStatsService);
+        if (usageStatsManager == null)
+            return null;
+
+        var launcherPackages = GetLauncherPackages();
+        var endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var beginTime = endTime - (long)window.TotalMilliseconds;
+
+        string? latest = null;
+        long latestStamp = long.MinValue;
+
+        try
+        {
+            var events = usageStatsManager.QueryEvents(beginTime, endTime);
+            if (events == null)
+                return null;
+
+            var evt = new UsageEvents.Event();
+            while (events.HasNextEvent)
+            {
+                events.GetNextEvent(evt);
+
+                var package = evt.PackageName;
+                if (string.IsNullOrEmpty(package))
+                    continue;
+
+                if (excludeLaunchers && launcherPackages.Contains(package))
+                    continue;
+
+                bool cameToFront;
+#pragma warning disable CA1416, CA1422 // the deprecated constant is still the only signal every API level reports
+                cameToFront = evt.EventType == UsageEventType.ActivityResumed ||
+                              evt.EventType == UsageEventType.MoveToForeground;
+#pragma warning restore CA1416, CA1422
+
+                if (!cameToFront)
+                    continue;
+
+                // Ordered by time, but not guaranteed across resume/move pairs.
+                if (evt.TimeStamp >= latestStamp)
+                {
+                    latestStamp = evt.TimeStamp;
+                    latest = package;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            GetLogger().LogWarning(ex, "UsageEvents scan failed");
+        }
+
+        return latest;
+    }
+
     private async Task EvaluateOnVisibleHomeTriggerAsync()
     {
         if (Interlocked.Exchange(ref _onVisibleCheckInProgress, 1) == 1)
@@ -478,54 +550,18 @@ public class WallpaperForegroundService : Service
             var launcherPackages = GetLauncherPackages();
             if (!launcherPackages.Any()) return;
 
-            var usageStatsManager = (UsageStatsManager?)GetSystemService(UsageStatsService);
-            if (usageStatsManager == null) return;
-
-            var endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var beginTime = endTime - 600000;
-
-            string? lastForegroundPackage = null;
-
-            // Primary: find last foreground app via QueryUsageStats (more reliable)
-            try
-            {
-                var stats = usageStatsManager.QueryUsageStats(UsageStatsInterval.Daily, beginTime, endTime);
-                if (stats != null && stats.Any())
-                {
-                    lastForegroundPackage = stats.OrderByDescending(s => s.LastTimeUsed).First().PackageName;
-                    log.LogInformation("OnVisible detect: top package via UsageStats={Package}, launcherPackages={Launchers}",
-                        lastForegroundPackage, string.Join(",", launcherPackages));
-                }
-            }
-            catch { }
-
-            // Fallback: scan events for the last MOVE_TO_FOREGROUND
-            if (string.IsNullOrEmpty(lastForegroundPackage))
-            {
-                try
-                {
-                    var events = usageStatsManager.QueryEvents(beginTime, endTime);
-                    if (events != null)
-                    {
-                        var evt = new UsageEvents.Event();
-                        while (events.HasNextEvent)
-                        {
-                            events.GetNextEvent(evt);
-#pragma warning disable CA1422
-                            if (evt.EventType == UsageEventType.MoveToForeground)
-                                lastForegroundPackage = evt.PackageName;
-#pragma warning restore CA1422
-                        }
-                    }
-                }
-                catch { }
-            }
+            // One shared event scan (see GetLastForegroundPackage); the previous two
+            // QueryUsageStats probes used whole-day buckets and ignored the range they were given.
+            var lastForegroundPackage = GetLastForegroundPackage(TimeSpan.FromMinutes(10), excludeLaunchers: false);
 
             if (string.IsNullOrEmpty(lastForegroundPackage))
             {
                 log.LogInformation("OnVisible detect: could not determine foreground app");
                 return;
             }
+
+            log.LogInformation("OnVisible detect: last package={Package}, launcherPackages={Launchers}",
+                lastForegroundPackage, string.Join(",", launcherPackages));
 
             bool isLauncher = launcherPackages.Contains(lastForegroundPackage);
 
@@ -624,35 +660,17 @@ public class WallpaperForegroundService : Service
                 var collections = await scheduler.GetAllCollectionsAsync();
                 await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal);
 
-                // Immediate Hide: user just left an app — check UsageStats now instead of waiting for next poll
+                // Immediate Hide: user just left an app — check what was in front a moment ago.
+                // Only a genuine app counts: with the launcher already in front there is nothing
+                // to hide from, which is what made Hide fire on every home press.
                 if (HasUsageStatsPermission())
                 {
-                    var launcherPackages = GetLauncherPackages();
-                    var usageStatsManager = (UsageStatsManager?)GetSystemService(UsageStatsService);
-                    if (usageStatsManager != null && launcherPackages.Any())
+                    var lastNonLauncher = GetLastForegroundPackage(TimeSpan.FromSeconds(60), excludeLaunchers: true);
+
+                    if (!string.IsNullOrEmpty(lastNonLauncher))
                     {
-                        var endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        var beginTime = endTime - 60000;
-
-                        string? lastNonLauncher = null;
-                        try
-                        {
-                            var stats = usageStatsManager.QueryUsageStats(UsageStatsInterval.Daily, beginTime, endTime);
-                            if (stats != null)
-                            {
-                                lastNonLauncher = stats
-                                    .Where(s => !launcherPackages.Contains(s.PackageName))
-                                    .OrderByDescending(s => s.LastTimeUsed)
-                                    .FirstOrDefault()?.PackageName;
-                            }
-                        }
-                        catch { }
-
-                        if (!string.IsNullOrEmpty(lastNonLauncher))
-                        {
-                            log.LogInformation("OnVisible Hide (instant via home key): last app={Package}", lastNonLauncher);
-                            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Hide);
-                        }
+                        log.LogInformation("OnVisible Hide (instant via home key): last app={Package}", lastNonLauncher);
+                        await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Hide);
                     }
                 }
             }
