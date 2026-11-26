@@ -20,6 +20,8 @@ public partial class CollectionGalleryPage : BaseContentPage
         base.OnAppearing();
         try
         {
+            _viewModel.IsPageVisible = true;
+
             // OnDisappearing cancelled the session; this page is alive again, so re-arm it before
             // anything asks for its token.
             _viewModel.ResumeSession();
@@ -36,6 +38,8 @@ public partial class CollectionGalleryPage : BaseContentPage
         base.OnDisappearing();
         try
         {
+            _viewModel.IsPageVisible = false;
+
             // Cancel in-flight thumbnail/scan jobs so they can't keep the (otherwise
             // unreachable) ViewModel alive after navigating away.
             _viewModel.CancelSession();

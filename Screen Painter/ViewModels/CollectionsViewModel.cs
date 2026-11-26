@@ -32,6 +32,14 @@ public class CollectionsViewModel : BaseViewModel
     private readonly IPermissionService _permissions;
     private readonly IBackgroundRotationLauncher _rotationLauncher;
     private CancellationTokenSource? _loadCts;
+
+    /// <summary>
+    /// True while the browse page is on screen. Image paths are only assigned to the collection
+    /// tiles while this is set: a path assigned after the Android activity has been destroyed makes
+    /// MAUI's image service queue a decode for a dead activity, which is what filled the log with
+    /// "You cannot start a load for a destroyed activity".
+    /// </summary>
+    public bool IsPageVisible { get; set; } = true;
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
     private readonly ILogger<CollectionsViewModel> _logger;
 
@@ -167,7 +175,7 @@ public class CollectionsViewModel : BaseViewModel
                             {
                                 try
                                 {
-                                    if (!token.IsCancellationRequested)
+                                    if (!token.IsCancellationRequested && IsPageVisible)
                                     {
                                         collection.Preview1 = sampleImages.ElementAtOrDefault(0);
                                         collection.Preview2 = sampleImages.ElementAtOrDefault(1);

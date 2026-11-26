@@ -37,6 +37,8 @@ public partial class CollectionsPage : ContentPage
     {
         base.OnAppearing();
 
+        _viewModel.IsPageVisible = true;
+
         bool dirty = _collectionsDirty;
         _collectionsDirty = false;
 
@@ -127,6 +129,10 @@ public partial class CollectionsPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+
+        // Order matters: stop accepting new preview paths before cancelling the load, so nothing
+        // can slip a path onto a tile after the activity is gone.
+        _viewModel.IsPageVisible = false;
         _viewModel.CancelPreviewLoading();
     }
 

@@ -73,6 +73,13 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     private WallpaperCollection? _collection;
     private PagedImageEnumerator? _enumerator;
     private CancellationTokenSource? _sessionCts;
+
+    /// <summary>
+    /// True while the gallery page is on screen. Thumbnail paths are only assigned while this is
+    /// set: assigning one after the Android activity is gone queues a decode for a dead activity and
+    /// logs "You cannot start a load for a destroyed activity" for every tile.
+    /// </summary>
+    public bool IsPageVisible { get; set; } = true;
     private readonly Dictionary<string, CancellationTokenSource> _thumbJobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _thumbJobsLock = new();
     private readonly SemaphoreSlim _loadLock = new(1, 1);
@@ -483,7 +490,13 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 {
                     MainThread.BeginInvokeOnMainThread(() =>
                     {
-                        try { item.ThumbnailPath = path; }
+                        try
+                        {
+                            if (!IsPageVisible)
+                                return;
+
+                            item.ThumbnailPath = path;
+                        }
                         catch (InvalidOperationException) { }
                     });
                 }
