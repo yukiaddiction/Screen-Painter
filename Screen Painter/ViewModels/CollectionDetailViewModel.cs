@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
+using CommunityToolkit.Maui.Storage;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
@@ -26,6 +28,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly ICacheManager _cacheManager;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
     private readonly IWallpaperActionService _wallpaperActions;
+    private readonly IDialogService _dialogs;
+    private readonly IFolderPicker _folderPicker;
 
     private string _collectionId = string.Empty;
     private WallpaperCollection _currentCollection = new();
@@ -203,6 +207,13 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     public ICommand SaveCommand { get; }
     public ICommand ReapplyNowCommand { get; }
     public ICommand AddLocalFolderCommand { get; }
+
+    /// <summary>
+    /// Opens the system folder picker and adds what it returns. The pick-then-add decision used to
+    /// sit in the page's event handler; the page now only forwards the tap.
+    /// </summary>
+    public ICommand PickLocalFolderCommand { get; }
+
     public ICommand AddSavedCloudAccountCommand { get; }
     public ICommand GoToSettingsCommand { get; }
     public ICommand RemoveFolderCommand { get; }
@@ -222,7 +233,9 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         ICloudAccountService cloudAccountService,
         ICacheManager cacheManager,
         IEnumerable<IStorageProvider> storageProviders,
-        IWallpaperActionService wallpaperActions)
+        IWallpaperActionService wallpaperActions,
+        IDialogService? dialogService = null,
+        IFolderPicker? folderPicker = null)
     {
         _scheduler = scheduler;
         _secureStorage = secureStorage;
@@ -230,11 +243,14 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         _cacheManager = cacheManager;
         _storageProviders = storageProviders;
         _wallpaperActions = wallpaperActions;
+        _dialogs = dialogService ?? new ShellDialogService();
+        _folderPicker = folderPicker ?? FolderPicker.Default;
         Title = "Edit Collection";
 
         SaveCommand = new AsyncCommand(async () => await SaveAsync());
         ReapplyNowCommand = new AsyncCommand(async () => await ReapplyNowAsync());
         AddLocalFolderCommand = new AsyncCommand<string>(async (path) => await AddLocalFolderAsync(path));
+        PickLocalFolderCommand = new AsyncCommand(async () => await PickLocalFolderAsync());
         AddSavedCloudAccountCommand = new AsyncCommand(async () => await AddSavedCloudAccountAsync());
         GoToSettingsCommand = new AsyncCommand(async () => await GoToSettingsAsync());
         RemoveFolderCommand = new AsyncCommand<FolderSource>(async (f) => await RemoveFolderAsync(f));
@@ -478,7 +494,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     {
         if (!CurrentCollection.IsTimerEnabled && !CurrentCollection.IsScreenAwakeEnabled && CurrentCollection.OnVisibleMode == OnVisibleMode.None)
         {
-            await ShellHelper.DisplayAlert(
+            await _dialogs.DisplayAlertAsync(
                 "Enable a Trigger",
                 "Enable at least one trigger: Timer, Screen Wake, or On Reveal / On Hide.",
                 "OK");
@@ -556,23 +572,49 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             {
                 var outcome = await _wallpaperActions.ApplyCollectionImageAsync(CurrentCollection, selectedImage);
                 if (outcome == WallpaperApplyOutcome.Applied)
-                    await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
+                    await _dialogs.DisplayAlertAsync("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
                 else
-                    await ShellHelper.DisplayAlert("Wallpaper Not Applied", $"The picture from '{CurrentCollection.Name}' could not be set on this device.", "OK");
+                    await _dialogs.DisplayAlertAsync("Wallpaper Not Applied", $"The picture from '{CurrentCollection.Name}' could not be set on this device.", "OK");
             }
             else
             {
-                await ShellHelper.DisplayAlert("No Images Found", "No images found in configured folders to apply.", "OK");
+                await _dialogs.DisplayAlertAsync("No Images Found", "No images found in configured folders to apply.", "OK");
             }
         }
         catch (Exception ex)
         {
-            await ShellHelper.DisplayAlert("Re-apply Error", ex.Message, "OK");
+            await _dialogs.DisplayAlertAsync("Re-apply Error", ex.Message, "OK");
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// Picks a local folder and adds it. The picker call, the cancel/failure decision and the
+    /// text-path fallback used to live in the page's Clicked handler; this keeps the page to a
+    /// single command invocation.
+    /// </summary>
+    private async Task PickLocalFolderAsync()
+    {
+        string? path = null;
+        try
+        {
+            var result = await _folderPicker.PickAsync(CancellationToken.None);
+            if (result.IsSuccessful)
+                path = result.Folder?.Path;
+        }
+        catch (Exception ex)
+        {
+            // Some hosts cannot run the toolkit picker at all. Falling back to a typed path keeps
+            // "Add local folder" usable instead of silently doing nothing.
+            System.Diagnostics.Debug.WriteLine($"[CollectionDetail FolderPicker Error]: {ex.Message}");
+            path = await _dialogs.DisplayPromptAsync("Local Folder Path", "Enter local directory path on device:");
+        }
+
+        if (!string.IsNullOrEmpty(path))
+            await AddLocalFolderAsync(path);
     }
 
     private async Task AddLocalFolderAsync(string? path)
@@ -617,7 +659,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         // action sheet ambiguous and let an old record win the lookup below. The short id
         // keeps every entry selectable.
         string[] names = accounts.Select(CloudAccountResolver.DescribeForSelection).ToArray();
-        string? choice = await ShellHelper.DisplayActionSheet("Select Saved Cloud Account", "Cancel", null, names);
+        string? choice = await _dialogs.DisplayActionSheetAsync("Select Saved Cloud Account", "Cancel", null, names);
         if (string.IsNullOrEmpty(choice) || choice == "Cancel") return;
 
         var selected = accounts.FirstOrDefault(a => CloudAccountResolver.DescribeForSelection(a) == choice);

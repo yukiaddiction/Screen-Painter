@@ -1,6 +1,4 @@
 using System;
-using System.Threading;
-using CommunityToolkit.Maui.Storage;
 using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
 using Screen_Painter.ViewModels;
@@ -77,26 +75,14 @@ public partial class CollectionDetailPage : ContentPage
         }
     }
 
-    private async void OnAddLocalFolderClicked(object sender, EventArgs e)    {
-        try
-        {
-            var result = await FolderPicker.Default.PickAsync(CancellationToken.None);
-            if (result.IsSuccessful && result.Folder != null && !string.IsNullOrEmpty(result.Folder.Path))
-            {
-                if (_viewModel.AddLocalFolderCommand.CanExecute(result.Folder.Path))
-                {
-                    _viewModel.AddLocalFolderCommand.Execute(result.Folder.Path);
-                }
-            }
-        }
-        catch
-        {
-            string fallbackPath = await DisplayPromptAsync("Local Folder Path", "Enter local directory path on device:");
-            if (!string.IsNullOrEmpty(fallbackPath))
-            {
-                _viewModel.AddLocalFolderCommand.Execute(fallbackPath);
-            }
-        }
+    /// <summary>
+    /// The page only forwards the tap; picking the folder and deciding what to do with the result
+    /// is the view model's command.
+    /// </summary>
+    private void OnAddLocalFolderClicked(object sender, EventArgs e)
+    {
+        if (_viewModel.PickLocalFolderCommand.CanExecute(null))
+            _viewModel.PickLocalFolderCommand.Execute(null);
     }
 
     private async void OnBackClicked(object sender, EventArgs e)

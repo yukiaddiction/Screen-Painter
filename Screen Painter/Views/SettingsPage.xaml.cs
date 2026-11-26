@@ -20,7 +20,7 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         try
         {
-            _viewModel.CheckBatteryStatus();
+            await _viewModel.CheckBatteryStatusAsync();
             await _viewModel.LoadAccountsAsync();
         }
         catch (Exception ex)

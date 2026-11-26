@@ -20,6 +20,7 @@ public partial class RotationPage : ContentPage
     {
         InitializeComponent();
         _viewModel = viewModel;
+        _viewModel.CollectionsChanged += OnCollectionsChanged;
 
         // This tab shows scheduling state, not pictures. Clearing the flag stops the collage
         // scan running a second time for the same collections the Browse tab already loaded.
@@ -61,10 +62,9 @@ public partial class RotationPage : ContentPage
         {
             if (sender is Switch switchControl && switchControl.BindingContext is WallpaperCollection collection)
             {
-                if (collection.IsEnabled != e.Value)
-                {
-                    await _viewModel.ToggleCollectionAsync(collection, e.Value);
-                }
+                // The view model decides whether this is a real change or the OneWay binding
+                // echoing the item's current state; the page only forwards the event.
+                await _viewModel.ToggleCollectionFromSwitchAsync(collection, e.Value);
             }
         }
         catch (Exception ex)
@@ -88,39 +88,19 @@ public partial class RotationPage : ContentPage
         }
     }
 
-    private async void OnRowMoreClicked(object sender, EventArgs e)
+    /// <summary>
+    /// The overflow sheet, the delete confirmation and the action each entry maps to all live in
+    /// <see cref="CollectionsViewModel.ShowCollectionActionsCommand"/>; the page only forwards the
+    /// tap so it and the view model cannot disagree about what the menu does.
+    /// </summary>
+    private void OnRowMoreClicked(object sender, EventArgs e)
     {
         try
         {
-            if (sender is not Button button || button.CommandParameter is not WallpaperCollection collection)
-                return;
-
-            string? action = await DisplayActionSheet(collection.Name, "Cancel", null,
-                "Apply now", "Open pictures", "Delete collection");
-
-            switch (action)
+            if (sender is Button button && button.CommandParameter is WallpaperCollection collection &&
+                _viewModel.ShowCollectionActionsCommand.CanExecute(collection))
             {
-                case "Apply now":
-                    _viewModel.ApplyNowCommand.Execute(collection);
-                    break;
-
-                case "Open pictures":
-                    _viewModel.OpenGalleryCommand.Execute(collection);
-                    break;
-
-                case "Delete collection":
-                    bool confirmed = await ShellHelper.DisplayAlert(
-                        "Delete Collection",
-                        $"Delete '{collection.Name}'? The pictures themselves are not touched.",
-                        "Delete",
-                        "Cancel");
-                    if (confirmed)
-                    {
-                        _viewModel.DeleteCollectionCommand.Execute(collection);
-                        // Browse caches its list; a deleted collection must not stay on it.
-                        CollectionsPage.MarkCollectionsDirty();
-                    }
-                    break;
+                _viewModel.ShowCollectionActionsCommand.Execute(collection);
             }
         }
         catch (Exception ex)
@@ -128,6 +108,12 @@ public partial class RotationPage : ContentPage
             System.Diagnostics.Debug.WriteLine($"[RotationPage More Error]: {ex}");
         }
     }
+
+    /// <summary>
+    /// Browse caches its list, so a collection removed by the view model has to mark that cache
+    /// stale. Keeping the signal an event keeps the page-name knowledge out of the view model.
+    /// </summary>
+    private void OnCollectionsChanged(object? sender, EventArgs e) => CollectionsPage.MarkCollectionsDirty();
 
     /// <summary>
     /// Creating a collection navigates straight into it, so Browse is stale by the time it shows

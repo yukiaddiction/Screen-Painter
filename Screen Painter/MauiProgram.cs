@@ -88,6 +88,13 @@ public static class MauiProgram
         builder.Services.AddSingleton<IGalleryManifestStore, GalleryManifestStore>();
         builder.Services.AddSingleton<IUpdateCheckService, UpdateCheckService>();
 
+        // View-model ports. Singletons on purpose: the permission walkthrough must run once per
+        // process and the background-service launcher keeps one process-wide start flag, so a
+        // fresh instance per view model would duplicate the prompt and the start attempt.
+        builder.Services.AddSingleton<IDialogService, ShellDialogService>();
+        builder.Services.AddSingleton<IPermissionService, DefaultPermissionService>();
+        builder.Services.AddSingleton<IBackgroundRotationLauncher, BackgroundRotationLauncher>();
+
         // Smart auto-framing: face-aware placement resolved for the device's real screen.
         builder.Services.AddSingleton(AppConstants.CreateAutoFramingOptions());
         builder.Services.AddSingleton(sp => new FaceDetectionCache(

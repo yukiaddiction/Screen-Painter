@@ -14,6 +14,7 @@ using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
 using Screen_Painter.Services;
 using Screen_Painter.Services.Cache;
+using Screen_Painter.Services.Imaging;
 using Screen_Painter.Services.Scheduling;
 using Screen_Painter.Services.Storage;
 using Screen_Painter.Services.Wallpaper;
@@ -25,13 +26,25 @@ public class CollectionsViewModel : BaseViewModel
     private readonly ICollectionScheduler _scheduler;
     private readonly ICacheManager _cacheManager;
     private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IThumbnailService _thumbnailService;
     private readonly IWallpaperActionService _wallpaperActions;
+    private readonly IDialogService _dialogs;
+    private readonly IPermissionService _permissions;
+    private readonly IBackgroundRotationLauncher _rotationLauncher;
     private CancellationTokenSource? _loadCts;
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
-    private static bool _foregroundServiceStarted;
     private readonly ILogger<CollectionsViewModel> _logger;
 
     private const int PreviewCollageCount = 4;
+
+    /// <summary>
+    /// How long a collection keeps the collage picked for it. Returning to the Browse page inside
+    /// this window reuses the selection instead of re-listing every folder; a changed folder set or
+    /// an expired entry is what makes the tile resolve again.
+    /// </summary>
+    private static readonly TimeSpan PreviewCacheLifetime = TimeSpan.FromMinutes(10);
+
+    private readonly ConcurrentDictionary<string, PreviewCacheEntry> _previewCache = new(StringComparer.OrdinalIgnoreCase);
 
     public ObservableCollection<WallpaperCollection> Collections { get; } = new();
 
@@ -48,19 +61,34 @@ public class CollectionsViewModel : BaseViewModel
     public ICommand DeleteCollectionCommand { get; }
     public ICommand ApplyNowCommand { get; }
     public ICommand OpenGalleryCommand { get; }
+    public ICommand ShowCollectionActionsCommand { get; }
+
+    /// <summary>
+    /// Raised when a collection was removed from the list by a command rather than by the page, so
+    /// a view that caches its list can mark itself stale without the view model knowing about pages.
+    /// </summary>
+    public event EventHandler? CollectionsChanged;
 
     public CollectionsViewModel(
         ICollectionScheduler scheduler,
         ICacheManager cacheManager,
         IEnumerable<IStorageProvider> storageProviders,
+        IThumbnailService thumbnailService,
         IWallpaperActionService wallpaperActions,
-        ILogger<CollectionsViewModel> logger)
+        ILogger<CollectionsViewModel> logger,
+        IDialogService? dialogService = null,
+        IPermissionService? permissionService = null,
+        IBackgroundRotationLauncher? rotationLauncher = null)
     {
         _scheduler = scheduler;
         _cacheManager = cacheManager;
         _storageProviders = storageProviders;
+        _thumbnailService = thumbnailService;
         _wallpaperActions = wallpaperActions;
         _logger = logger;
+        _dialogs = dialogService ?? new ShellDialogService();
+        _permissions = permissionService ?? new DefaultPermissionService(_dialogs);
+        _rotationLauncher = rotationLauncher ?? new BackgroundRotationLauncher();
         Title = "Wallpaper Collections";
 
         LoadCollectionsCommand = new AsyncCommand(async () => await LoadCollectionsAsync());
@@ -69,268 +97,15 @@ public class CollectionsViewModel : BaseViewModel
         DeleteCollectionCommand = new AsyncCommand<WallpaperCollection>(async (c) => await DeleteCollectionAsync(c));
         ApplyNowCommand = new AsyncCommand<WallpaperCollection>(async (c) => await ApplyNowAsync(c));
         OpenGalleryCommand = new AsyncCommand<WallpaperCollection>(async (c) => await OpenGalleryAsync(c));
+        ShowCollectionActionsCommand = new AsyncCommand<WallpaperCollection>(async (c) => await ShowCollectionActionsAsync(c));
     }
 
-    public async Task EnsureRequiredPermissionsAsync()
-    {
-        try
-        {
-            // Once the user has been walked through the permission prompts in this
-            // session, don't re-prompt on every page appear. Permission state itself
-            // (granted/denied) is still re-read each time.
-            if (_permissionsPrompted)
-                return;
-
-            var status = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
-            if (status != PermissionStatus.Granted)
-            {
-                bool answer = await ShellHelper.DisplayAlert(
-                    "Permissions Required",
-                    "Screen Painter needs Storage & Media access to scan your picture folders and set wallpapers automatically.",
-                    "Grant Access",
-                    "Later");
-
-                if (answer)
-                {
-                    status = await Permissions.RequestAsync<Permissions.StorageRead>();
-                }
-            }
-
-            // On Android 11+ (API 30+), check All Files Access permission
-#if ANDROID
-            if (OperatingSystem.IsAndroidVersionAtLeast(30))
-            {
-                if (!Android.OS.Environment.IsExternalStorageManager)
-                {
-                    try
-                    {
-                        var intent = new Android.Content.Intent(Android.Provider.Settings.ActionManageAppAllFilesAccessPermission);
-                        intent.SetData(Android.Net.Uri.Parse($"package:{Android.App.Application.Context.PackageName}"));
-                        intent.AddFlags(Android.Content.ActivityFlags.NewTask);
-                        Android.App.Application.Context.StartActivity(intent);
-                    }
-                    catch
-                    {
-                        var intent = new Android.Content.Intent(Android.Provider.Settings.ActionManageAllFilesAccessPermission);
-                        intent.AddFlags(Android.Content.ActivityFlags.NewTask);
-                        Android.App.Application.Context.StartActivity(intent);
-                    }
-                }
-            }
-#endif
-
-            await EnsureBatteryOptimizationExemptionAsync();
-            await EnsureExactAlarmPermissionAsync();
-            await EnsureNotificationPermissionAsync();
-            await EnsureUsageStatsPermissionAsync();
-
-            _permissionsPrompted = true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[ScreenPainter Permission Error]: {ex.Message}");
-        }
-    }
-
-    private bool _permissionsPrompted;
-
-    private async Task EnsureBatteryOptimizationExemptionAsync()
-    {
-#if ANDROID
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(23))
-                return;
-
-            var context = global::Android.App.Application.Context;
-            var packageName = context.PackageName;
-            var powerManager = (global::Android.OS.PowerManager?)context.GetSystemService(global::Android.Content.Context.PowerService);
-            if (powerManager == null || packageName == null)
-                return;
-
-            if (powerManager.IsIgnoringBatteryOptimizations(packageName))
-                return;
-
-            bool answer = await ShellHelper.DisplayAlert(
-                "Keep Running in Background",
-                "To reliably rotate wallpapers when the app is closed, Screen Painter needs to be exempt from battery optimization. Please allow it on the next screen.",
-                "Open Settings",
-                "Later");
-
-            if (!answer)
-                return;
-
-            try
-            {
-#pragma warning disable CA1416
-                var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionRequestIgnoreBatteryOptimizations);
-                intent.SetData(global::Android.Net.Uri.Parse($"package:{packageName}"));
-#pragma warning restore CA1416
-                intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-                context.StartActivity(intent);
-            }
-            catch
-            {
-                var fallback = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionIgnoreBatteryOptimizationSettings);
-                fallback.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-                context.StartActivity(fallback);
-            }
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[Battery Optimization Prompt Error]: {ex.Message}");
-        }
-#else
-        await Task.CompletedTask;
-#endif
-    }
-
-    private async Task EnsureExactAlarmPermissionAsync()
-    {
-#if ANDROID
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(31))
-                return;
-
-            var context = global::Android.App.Application.Context;
-            var alarmManager = (global::Android.App.AlarmManager?)context.GetSystemService(global::Android.Content.Context.AlarmService);
-            if (alarmManager == null)
-                return;
-
-            if (alarmManager.CanScheduleExactAlarms())
-                return;
-
-            bool answer = await ShellHelper.DisplayAlert(
-                "Allow Exact Alarms",
-                "Screen Painter uses exact alarms to restart its background wallpaper service if Android stops it. Please allow exact alarms on the next screen.",
-                "Open Settings",
-                "Later");
-
-            if (!answer)
-                return;
-
-            var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionRequestScheduleExactAlarm);
-            intent.SetData(global::Android.Net.Uri.Parse($"package:{context.PackageName}"));
-            intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-            context.StartActivity(intent);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[Exact Alarm Prompt Error]: {ex.Message}");
-        }
-#else
-        await Task.CompletedTask;
-#endif
-    }
-
-    private async Task EnsureNotificationPermissionAsync()
-    {
-#if ANDROID
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(33))
-                return;
-
-            var status = await Permissions.CheckStatusAsync<Permissions.PostNotifications>();
-            if (status == PermissionStatus.Granted)
-                return;
-
-            bool answer = await ShellHelper.DisplayAlert(
-                "Allow Notifications",
-                "Screen Painter runs its wallpaper rotation from a background service. Android only keeps that service visible while its notification is shown, so without this permission you get no indication that rotation is running. Please allow notifications on the next prompt.",
-                "Allow",
-                "Later");
-
-            if (!answer)
-                return;
-
-            await Permissions.RequestAsync<Permissions.PostNotifications>();
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[Notification Permission Error]: {ex.Message}");
-        }
-#else
-        await Task.CompletedTask;
-#endif
-    }
-
-    private async Task EnsureUsageStatsPermissionAsync()
-    {
-#if ANDROID
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(21))
-                return;
-
-            var context = global::Android.App.Application.Context;
-            var appOps = (global::Android.App.AppOpsManager?)context.GetSystemService(global::Android.Content.Context.AppOpsService);
-            if (appOps == null) return;
-
-            var mode = appOps.CheckOpNoThrow(
-                global::Android.App.AppOpsManager.OpstrGetUsageStats,
-                global::Android.OS.Process.MyUid(),
-                context.PackageName ?? string.Empty);
-
-            if (mode == global::Android.App.AppOpsManagerMode.Allowed)
-                return;
-
-            bool answer = await ShellHelper.DisplayAlert(
-                "Usage Access Required",
-                "To detect when you return to the home screen for OnVisible wallpaper rotation, Screen Painter needs Usage Access permission. Please enable it on the next screen.",
-                "Open Settings",
-                "Later");
-
-            if (!answer)
-                return;
-
-            try
-            {
-                var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionUsageAccessSettings);
-                intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-                context.StartActivity(intent);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[UsageStats Permission Error]: {ex.Message}");
-            }
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[UsageStats Permission Error]: {ex.Message}");
-        }
-#else
-        await Task.CompletedTask;
-#endif
-    }
-
-    private void StartForegroundServiceIfNeeded()
-    {
-#if ANDROID
-        if (_foregroundServiceStarted)
-            return;
-
-        try
-        {
-            var context = global::Android.App.Application.Context;
-            var intent = new global::Android.Content.Intent(context, typeof(Platforms.Android.WallpaperForegroundService));
-            if (OperatingSystem.IsAndroidVersionAtLeast(26))
-            {
-                context.StartForegroundService(intent);
-            }
-            else
-            {
-                context.StartService(intent);
-            }
-            _foregroundServiceStarted = true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[ForegroundService Error]: {ex.Message}");
-        }
-#endif
-    }
+    /// <summary>
+    /// The permission walkthrough belongs to <see cref="IPermissionService"/> so it runs once per
+    /// app session instead of once per transient view-model instance, and so this page can ask
+    /// again on every appearance without re-opening the prompts.
+    /// </summary>
+    public Task EnsureRequiredPermissionsAsync() => _permissions.EnsureRequiredPermissionsAsync();
 
     public void CancelPreviewLoading()
     {
@@ -354,7 +129,7 @@ public class CollectionsViewModel : BaseViewModel
 
                 if (list.Any(c => c.IsEnabled))
                 {
-                    StartForegroundServiceIfNeeded();
+                    _rotationLauncher.StartIfNeeded();
                 }
 
                 Collections.Clear();
@@ -386,7 +161,7 @@ public class CollectionsViewModel : BaseViewModel
                         try
                         {
                             if (token.IsCancellationRequested) return;
-                            var sampleImages = await ResolveRandomPreviewImagesAsync(collection, PreviewCollageCount, token);
+                            var sampleImages = await ResolveCollectionPreviewAsync(collection, token);
                             if (token.IsCancellationRequested) return;
                             MainThread.BeginInvokeOnMainThread(() =>
                             {
@@ -432,51 +207,131 @@ public class CollectionsViewModel : BaseViewModel
         }
     }
 
+    /// <summary>
+    /// Picks the picture an Apply uses. Unlike the Browse collage this has to stay a full-size
+    /// identifier: a thumbnail chosen here would be applied as a tiny wallpaper.
+    /// </summary>
     private async Task<string?> ResolveRandomPreviewImageAsync(WallpaperCollection collection, CancellationToken ct = default)
     {
-        var images = await ResolveRandomPreviewImagesAsync(collection, 1, ct);
-        return images.FirstOrDefault();
+        var candidates = await CollectPreviewCandidatesAsync(collection, ct);
+        if (candidates.Count == 0)
+            return null;
+
+        return candidates[Random.Shared.Next(candidates.Count)].Identifier;
     }
 
-    private async Task<List<string>> ResolveRandomPreviewImagesAsync(WallpaperCollection collection, int count, CancellationToken ct = default)
+    /// <summary>
+    /// The four-cell collage shown on a Browse tile. Each cell is a thumbnail rather than the
+    /// original picture, and the chosen list is cached per collection: the tile used to re-list
+    /// every folder on each visit and hand four full-size originals to four small cells.
+    /// </summary>
+    private async Task<List<string>> ResolveCollectionPreviewAsync(WallpaperCollection collection, CancellationToken ct = default)
     {
         if (collection.Folders == null || !collection.Folders.Any())
         {
             return new List<string>();
         }
 
-        var allImages = new List<string>();
-
-        foreach (var folder in collection.Folders)
+        var signature = BuildFolderSignature(collection);
+        if (_previewCache.TryGetValue(collection.Id, out var cached) &&
+            string.Equals(cached.FolderSignature, signature, StringComparison.Ordinal) &&
+            DateTime.UtcNow - cached.ResolvedUtc < PreviewCacheLifetime)
         {
-            if (ct.IsCancellationRequested) break;
-            if (folder.Type == StorageType.Local)
-            {
-                var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
-                if (provider != null)
-                {
-                    var files = await provider.ListImageIdentifiersAsync(folder, ct);
-                    allImages.AddRange(files);
-                }
-            }
+            return cached.ThumbnailPaths.ToList();
+        }
+
+        var candidates = await CollectPreviewCandidatesAsync(collection, ct);
+        if (candidates.Count == 0)
+        {
+            _previewCache.TryRemove(collection.Id, out _);
+            return new List<string>();
+        }
+
+        var chosen = candidates
+            .OrderBy(_ => Random.Shared.Next())
+            .Take(Math.Min(PreviewCollageCount, candidates.Count))
+            .ToList();
+
+        var thumbnails = new List<string>(chosen.Count);
+        foreach (var candidate in chosen)
+        {
+            if (ct.IsCancellationRequested)
+                break;
+
+            var thumbnailPath = await _thumbnailService.GetOrCreateThumbnailAsync(candidate.Folder, candidate.Identifier, ct);
+            if (!string.IsNullOrEmpty(thumbnailPath))
+                thumbnails.Add(thumbnailPath);
+        }
+
+        if (thumbnails.Count == 0)
+            return new List<string>();
+
+        _previewCache[collection.Id] = new PreviewCacheEntry(signature, DateTime.UtcNow, thumbnails);
+        return thumbnails;
+    }
+
+    /// <summary>
+    /// Every picture the collection can offer right now — local folder contents plus the pictures
+    /// the cache manager already holds — paired with the folder the thumbnail cache keys them by.
+    /// </summary>
+    private async Task<List<(string Identifier, FolderSource Folder)>> CollectPreviewCandidatesAsync(
+        WallpaperCollection collection,
+        CancellationToken ct)
+    {
+        var candidates = new List<(string Identifier, FolderSource Folder)>();
+
+        // A collection with no folders has nothing to show, whatever the cache directory happens
+        // to hold from an older configuration of it.
+        if (collection.Folders == null || !collection.Folders.Any())
+            return candidates;
+
+        var localProvider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
+
+        foreach (var folder in collection.Folders ?? Enumerable.Empty<FolderSource>())
+        {
+            if (ct.IsCancellationRequested)
+                break;
+
+            if (folder.Type != StorageType.Local || localProvider == null)
+                continue;
+
+            var files = await localProvider.ListImageIdentifiersAsync(folder, ct);
+            candidates.AddRange(files.Select(file => (file, folder)));
         }
 
         var cachedFiles = await _cacheManager.GetCachedImagesAsync(collection.Id);
         if (cachedFiles != null && cachedFiles.Any())
         {
-            allImages.AddRange(cachedFiles);
+            var cacheFolder = CreateCollectionCacheFolder(collection);
+            candidates.AddRange(cachedFiles.Select(file => (file, cacheFolder)));
         }
 
-        if (!allImages.Any())
-        {
-            return new List<string>();
-        }
-
-        return allImages
-            .OrderBy(_ => Random.Shared.Next())
-            .Take(Math.Min(count, allImages.Count))
-            .ToList();
+        return candidates;
     }
+
+    /// <summary>
+    /// A stand-in folder for the collection's downloaded cache files. The thumbnail cache is keyed
+    /// by folder, and the local provider opens a cache file by its path, so this is all the service
+    /// needs to scale one down like any other local picture.
+    /// </summary>
+    private static FolderSource CreateCollectionCacheFolder(WallpaperCollection collection) => new()
+    {
+        Id = $"preview-cache:{collection.Id}",
+        Name = collection.Name,
+        Type = StorageType.Local
+    };
+
+    /// <summary>
+    /// Identifies the folder set a collage was chosen from, so adding, removing or repointing a
+    /// folder resolves the tile again instead of serving pictures from the old one.
+    /// </summary>
+    private static string BuildFolderSignature(WallpaperCollection collection)
+    {
+        var folders = collection.Folders ?? new List<FolderSource>();
+        return string.Join("|", folders.Select(f => $"{f.Id}:{f.Type}:{f.PathOrUrl}"));
+    }
+
+    private sealed record PreviewCacheEntry(string FolderSignature, DateTime ResolvedUtc, IReadOnlyList<string> ThumbnailPaths);
 
     private async Task ApplyNowAsync(WallpaperCollection? collection)
     {
@@ -490,18 +345,18 @@ public class CollectionsViewModel : BaseViewModel
             {
                 var outcome = await _wallpaperActions.ApplyCollectionImageAsync(collection, selectedImage);
                 if (outcome == WallpaperApplyOutcome.Applied)
-                    await ShellHelper.DisplayAlert("Wallpaper Refreshed", $"Successfully applied new wallpaper from '{collection.Name}' to your device!", "OK");
+                    await _dialogs.DisplayAlertAsync("Wallpaper Refreshed", $"Successfully applied new wallpaper from '{collection.Name}' to your device!", "OK");
                 else
-                    await ShellHelper.DisplayAlert("Wallpaper Not Applied", $"The picture from '{collection.Name}' could not be set on this device.", "OK");
+                    await _dialogs.DisplayAlertAsync("Wallpaper Not Applied", $"The picture from '{collection.Name}' could not be set on this device.", "OK");
             }
             else
             {
-                await ShellHelper.DisplayAlert("No Images Found", $"No images found in '{collection.Name}'. Make sure local or cloud folders contain images.", "OK");
+                await _dialogs.DisplayAlertAsync("No Images Found", $"No images found in '{collection.Name}'. Make sure local or cloud folders contain images.", "OK");
             }
         }
         catch (Exception ex)
         {
-            await ShellHelper.DisplayAlert("Apply Error", ex.Message, "OK");
+            await _dialogs.DisplayAlertAsync("Apply Error", ex.Message, "OK");
         }
         finally
         {
@@ -535,7 +390,7 @@ public class CollectionsViewModel : BaseViewModel
             await _scheduler.SaveCollectionAsync(collection);
             _logger.LogInformation("Collection enabled — name: {Name}", collection.Name);
 
-            StartForegroundServiceIfNeeded();
+            _rotationLauncher.StartIfNeeded();
 
             _ = Task.Run(async () => await _cacheManager.PreCacheCollectionAsync(collection, 10));
 
@@ -544,13 +399,13 @@ public class CollectionsViewModel : BaseViewModel
             {
                 var outcome = await _wallpaperActions.ApplyCollectionImageAsync(collection, selectedImage);
                 if (outcome == WallpaperApplyOutcome.Applied)
-                    await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active! Applied initial wallpaper to device.", "OK");
+                    await _dialogs.DisplayAlertAsync("Collection Enabled", $"'{collection.Name}' is now active! Applied initial wallpaper to device.", "OK");
                 else
-                    await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is now active, but no wallpaper could be set on this device.", "OK");
+                    await _dialogs.DisplayAlertAsync("Collection Enabled", $"'{collection.Name}' is now active, but no wallpaper could be set on this device.", "OK");
             }
             else
             {
-                await ShellHelper.DisplayAlert("Collection Enabled", $"'{collection.Name}' is active! Add images to your collection folders to start rotating wallpapers.", "OK");
+                await _dialogs.DisplayAlertAsync("Collection Enabled", $"'{collection.Name}' is active! Add images to your collection folders to start rotating wallpapers.", "OK");
             }
         }
         else
@@ -563,14 +418,71 @@ public class CollectionsViewModel : BaseViewModel
         await LoadCollectionsAsync();
     }
 
+    /// <summary>
+    /// Entry point for the rotation row's switch. The switch is bound OneWay to IsEnabled, so
+    /// rebuilding the list re-raises Toggled with the value the item already holds; ignoring those
+    /// echoes is the switch's decision logic and belongs here, not in the page's event handler.
+    /// </summary>
+    public async Task ToggleCollectionFromSwitchAsync(WallpaperCollection? collection, bool newState)
+    {
+        if (collection == null || collection.IsEnabled == newState)
+            return;
+
+        await ToggleCollectionAsync(collection, newState);
+    }
+
     private async Task DeleteCollectionAsync(WallpaperCollection? collection)
     {
         if (collection == null) return;
         await _scheduler.DeleteCollectionAsync(collection.Id);
+        _previewCache.TryRemove(collection.Id, out _);
         _logger.LogInformation("Collection deleted — name: {Name}", collection.Name);
         MainThread.BeginInvokeOnMainThread(() =>
         {
             Collections.Remove(collection);
         });
+
+        // Browse caches its list; a collection deleted from the Rotation tab must not stay on it.
+        CollectionsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// The overflow menu on a rotation row. The sheet, the delete confirmation and the action it
+    /// maps to used to live in RotationPage's code-behind; keeping them here means the page only
+    /// forwards the tap, and the page and its view model cannot disagree about what "Delete
+    /// collection" does.
+    /// </summary>
+    private async Task ShowCollectionActionsAsync(WallpaperCollection? collection)
+    {
+        if (collection == null) return;
+
+        string? action = await _dialogs.DisplayActionSheetAsync(
+            collection.Name,
+            "Cancel",
+            null,
+            "Apply now",
+            "Open pictures",
+            "Delete collection");
+
+        switch (action)
+        {
+            case "Apply now":
+                await ApplyNowAsync(collection);
+                break;
+
+            case "Open pictures":
+                await OpenGalleryAsync(collection);
+                break;
+
+            case "Delete collection":
+                bool confirmed = await _dialogs.DisplayAlertAsync(
+                    "Delete Collection",
+                    $"Delete '{collection.Name}'? The pictures themselves are not touched.",
+                    "Delete",
+                    "Cancel");
+                if (confirmed)
+                    await DeleteCollectionAsync(collection);
+                break;
+        }
     }
 }

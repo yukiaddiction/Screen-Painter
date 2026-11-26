@@ -84,7 +84,7 @@ public class AsyncCommand : ICommand
         if (_isExecuting)
             return;
 
-        _isExecuting = true;
+        SetExecuting(true);
         try
         {
             await _execute(parameter);
@@ -96,8 +96,22 @@ public class AsyncCommand : ICommand
         }
         finally
         {
-            _isExecuting = false;
+            SetExecuting(false);
         }
+    }
+
+    /// <summary>
+    /// Publishes the running state to bound controls. Without this the button's CanExecute was
+    /// only re-queried after some unrelated property changed, so a command that was executing
+    /// still looked tappable and could be tapped again.
+    /// </summary>
+    private void SetExecuting(bool isExecuting)
+    {
+        if (_isExecuting == isExecuting)
+            return;
+
+        _isExecuting = isExecuting;
+        CanExecuteChanged?.Invoke(this, EventArgs.Empty);
     }
 }
 
@@ -125,7 +139,7 @@ public class AsyncCommand<T> : ICommand
         if (_isExecuting)
             return;
 
-        _isExecuting = true;
+        SetExecuting(true);
         try
         {
             await _execute(parameter is T t ? t : default);
@@ -137,7 +151,19 @@ public class AsyncCommand<T> : ICommand
         }
         finally
         {
-            _isExecuting = false;
+            SetExecuting(false);
         }
+    }
+
+    /// <summary>
+    /// Publishes the running state to bound controls; see <see cref="AsyncCommand"/>.
+    /// </summary>
+    private void SetExecuting(bool isExecuting)
+    {
+        if (_isExecuting == isExecuting)
+            return;
+
+        _isExecuting = isExecuting;
+        CanExecuteChanged?.Invoke(this, EventArgs.Empty);
     }
 }

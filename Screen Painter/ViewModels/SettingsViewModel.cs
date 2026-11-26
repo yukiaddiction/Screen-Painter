@@ -24,6 +24,7 @@ public class SettingsViewModel : BaseViewModel
     private readonly ILogger<SettingsViewModel> _logger;
     private readonly IUpdateCheckService _updateCheckService;
     private readonly Screen_Painter.Services.Imaging.FaceDetectionCache _faceDetectionCache;
+    private readonly IPermissionService _permissions;
 
     public ObservableCollection<CloudAccount> CloudAccounts { get; } = new();
 
@@ -138,7 +139,8 @@ public class SettingsViewModel : BaseViewModel
         LogService logService,
         ILogger<SettingsViewModel> logger,
         IUpdateCheckService updateCheckService,
-        Screen_Painter.Services.Imaging.FaceDetectionCache faceDetectionCache)
+        Screen_Painter.Services.Imaging.FaceDetectionCache faceDetectionCache,
+        IPermissionService? permissionService = null)
     {
         _cloudAccountService = cloudAccountService;
         _secureStorage = secureStorage;
@@ -148,6 +150,7 @@ public class SettingsViewModel : BaseViewModel
         _logger = logger;
         _updateCheckService = updateCheckService;
         _faceDetectionCache = faceDetectionCache;
+        _permissions = permissionService ?? new DefaultPermissionService();
         Title = "Cloud Accounts & Settings";
 
         var themePref = Microsoft.Maui.Storage.Preferences.Default.Get(AppConstants.AppThemePreferenceKey, AppConstants.DefaultAppTheme);
@@ -172,7 +175,7 @@ public class SettingsViewModel : BaseViewModel
 
         LogSummary = _logService.GetLogSummary();
 
-        CheckBatteryStatus();
+        _ = CheckBatteryStatusAsync();
         _ = RefreshAutoFramingCacheSummaryAsync();
     }
 
@@ -445,70 +448,57 @@ public class SettingsViewModel : BaseViewModel
         _logger.LogInformation("Cloud account deleted — name: {Name}, type: {Type}", account.Name, account.Type);
     }
 
-    public void CheckBatteryStatus()
+    /// <summary>
+    /// Reads the battery-optimisation state through <see cref="IPermissionService"/> instead of
+    /// touching PowerManager here, so the view model stays free of Android APIs.
+    /// </summary>
+    public async Task CheckBatteryStatusAsync()
     {
-#if ANDROID
         try
         {
-            if (OperatingSystem.IsAndroidVersionAtLeast(23))
-            {
-                var context = global::Android.App.Application.Context;
-                var powerManager = (global::Android.OS.PowerManager?)context.GetSystemService(global::Android.Content.Context.PowerService);
-                IsBatteryExempt = powerManager?.IsIgnoringBatteryOptimizations(context.PackageName) ?? false;
-            }
-            else
-            {
-                IsBatteryExempt = true;
-            }
-        }
-        catch
-        {
-            IsBatteryExempt = false;
-        }
-#else
-        IsBatteryExempt = true;
-#endif
-    }
-
-    private async Task RequestBatteryExemptionAsync()
-    {
-#if ANDROID
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(23))
-            {
-                await ShellHelper.DisplayAlert("Not Required", "Battery exemptions are not required on your version of Android.", "OK");
-                IsBatteryExempt = true;
-                return;
-            }
-
-            var context = global::Android.App.Application.Context;
-            var powerManager = (global::Android.OS.PowerManager?)context.GetSystemService(global::Android.Content.Context.PowerService);
-            bool alreadyExempt = powerManager?.IsIgnoringBatteryOptimizations(context.PackageName) ?? false;
-
-            if (alreadyExempt)
-            {
-                await ShellHelper.DisplayAlert("Battery Optimization", "App is already set to Unrestricted (ignoring battery optimization). It will run stably in the background!", "OK");
-                IsBatteryExempt = true;
-                return;
-            }
-
-            var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionRequestIgnoreBatteryOptimizations);
-            intent.SetData(global::Android.Net.Uri.Parse($"package:{context.PackageName}"));
-            intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-            context.StartActivity(intent);
-
-            // Re-check after a brief moment
-            await Task.Delay(2000);
-            CheckBatteryStatus();
+            IsBatteryExempt = await _permissions.IsBatteryOptimizationExemptAsync();
         }
         catch (Exception ex)
         {
-            await ShellHelper.DisplayAlert("Request Failed", $"Could not open Battery settings directly. Please manually set Battery to 'Unrestricted' in App Info: {ex.Message}", "OK");
+            _logger.LogWarning(ex, "Failed to read the battery optimisation state");
+            IsBatteryExempt = false;
         }
-#else
-        await ShellHelper.DisplayAlert("Battery Optimization", "Not required on this platform.", "OK");
-#endif
+    }
+
+    /// <summary>
+    /// Asking for the exemption, waiting for the system screen to close and reading the resulting
+    /// state are the service's job; this method only turns the outcome into the copy shown here.
+    /// </summary>
+    private async Task RequestBatteryExemptionAsync()
+    {
+        var result = await _permissions.RequestBatteryOptimizationExemptionAsync();
+
+        switch (result.Outcome)
+        {
+            case BatteryExemptionOutcome.NotRequired:
+                await ShellHelper.DisplayAlert("Not Required", "Battery exemptions are not required on this platform.", "OK");
+                IsBatteryExempt = true;
+                break;
+
+            case BatteryExemptionOutcome.AlreadyExempt:
+                await ShellHelper.DisplayAlert("Battery Optimization", "App is already set to Unrestricted (ignoring battery optimization). It will run stably in the background!", "OK");
+                IsBatteryExempt = true;
+                break;
+
+            case BatteryExemptionOutcome.Failed:
+                await ShellHelper.DisplayAlert(
+                    "Request Failed",
+                    $"Could not open Battery settings directly. Please manually set Battery to 'Unrestricted' in App Info: {result.ErrorMessage}",
+                    "OK");
+                await CheckBatteryStatusAsync();
+                break;
+
+            default:
+                // Granted or still optimised: the user is back from the settings screen, so the
+                // label just reflects the state that was read on resume.
+                await CheckBatteryStatusAsync();
+                break;
+        }
     }
 
     private async Task CheckForUpdatesAsync()

@@ -10,6 +10,7 @@ namespace Screen_Painter.Views;
 public partial class CollectionsPage : ContentPage
 {
     private readonly CollectionsViewModel _viewModel;
+    private readonly IUpdateCheckService _updateCheckService;
     private static bool _startupUpdateCheckDone;
 
     /// <summary>
@@ -22,10 +23,11 @@ public partial class CollectionsPage : ContentPage
     private bool _loaded;
     private int _firstVisibleIndex;
 
-    public CollectionsPage(CollectionsViewModel viewModel)
+    public CollectionsPage(CollectionsViewModel viewModel, IUpdateCheckService updateCheckService)
     {
         InitializeComponent();
         BindingContext = _viewModel = viewModel;
+        _updateCheckService = updateCheckService;
     }
 
     /// <summary>Marks the cached Browse list stale; it refreshes on its next appearance.</summary>
@@ -94,18 +96,14 @@ public partial class CollectionsPage : ContentPage
     /// </summary>
     private void OnAddCollectionClicked(object sender, EventArgs e) => MarkCollectionsDirty();
 
-    private static async System.Threading.Tasks.Task TriggerAutoUpdateCheckAsync()
+    private async Task TriggerAutoUpdateCheckAsync()
     {
         try
         {
             if (!Microsoft.Maui.Storage.Preferences.Default.Get(AppConstants.AutoUpdateCheckPreferenceKey, true))
                 return;
 
-            var updateService = ServiceAccessor.GetService<IUpdateCheckService>();
-            if (updateService == null)
-                return;
-
-            var result = await updateService.CheckForUpdateAsync(bypassCooldown: false);
+            var result = await _updateCheckService.CheckForUpdateAsync(bypassCooldown: false);
 
             if (result.UpdateAvailable)
             {

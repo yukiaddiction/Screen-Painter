@@ -2,71 +2,88 @@ namespace Screen_Painter;
 
 public static class AppConstants
 {
-    private static AppSettings _settings = new();
+    private static AppSettings? _settings;
 
+    /// <summary>
+    /// The one settings instance this process was configured with. Reading before the composition
+    /// root has bound it is a programming error, so it fails loudly instead of silently handing out
+    /// compiled defaults that ignore appsettings.json.
+    /// </summary>
+    private static AppSettings Settings => _settings
+        ?? throw new InvalidOperationException("AppConstants.Initialize must be called before app settings are read.");
+
+    /// <summary>
+    /// Binds the tunables exactly once per process. Re-initialising used to replace the instance
+    /// every component had already captured without telling anyone; a second call is now treated
+    /// as the composition bug it is. Call it from <c>MauiProgram</c> right after binding
+    /// <see cref="AppSettings"/>, before any service or page is resolved.
+    /// </summary>
     public static void Initialize(AppSettings settings)
     {
-        _settings = settings;
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (Interlocked.CompareExchange(ref _settings, settings, null) != null)
+            throw new InvalidOperationException("AppConstants has already been initialised for this process.");
     }
 
     // Wallpaper
-    public static int FallbackDisplayWidth => _settings.Wallpaper.FallbackDisplayWidth;
-    public static int FallbackDisplayHeight => _settings.Wallpaper.FallbackDisplayHeight;
-    public static int WallpaperPostApplyDelayMs => _settings.Wallpaper.PostApplyDelayMs;
+    public static int FallbackDisplayWidth => Settings.Wallpaper.FallbackDisplayWidth;
+    public static int FallbackDisplayHeight => Settings.Wallpaper.FallbackDisplayHeight;
+    public static int WallpaperPostApplyDelayMs => Settings.Wallpaper.PostApplyDelayMs;
 
     // Foreground Service
-    public static int ForegroundServicePollingIntervalSeconds => _settings.ForegroundService.PollingIntervalSeconds;
+    public static int ForegroundServicePollingIntervalSeconds => Settings.ForegroundService.PollingIntervalSeconds;
 
     // HTTP
-    public static int HttpRequestTimeoutSeconds => _settings.Http.RequestTimeoutSeconds;
-    public static int HttpDownloadTimeoutSeconds => _settings.Http.DownloadTimeoutSeconds;
-    public static int MaxHttpRedirects => _settings.Http.MaxRedirects;
+    public static int HttpRequestTimeoutSeconds => Settings.Http.RequestTimeoutSeconds;
+    public static int HttpDownloadTimeoutSeconds => Settings.Http.DownloadTimeoutSeconds;
+    public static int MaxHttpRedirects => Settings.Http.MaxRedirects;
 
     // WebDAV
-    public static int MaxWebDavRecursionDepth => _settings.WebDav.MaxRecursionDepth;
+    public static int MaxWebDavRecursionDepth => Settings.WebDav.MaxRecursionDepth;
 
     // Cache
-    public static int DefaultCacheCountPerCollection => _settings.Cache.DefaultCountPerCollection;
-    public static long MaxCacheSizeBytes => _settings.Cache.MaxSizeBytes;
+    public static int DefaultCacheCountPerCollection => Settings.Cache.DefaultCountPerCollection;
+    public static long MaxCacheSizeBytes => Settings.Cache.MaxSizeBytes;
 
     // Alarm
-    public static long DefaultAlarmIntervalMs => _settings.Alarm.IntervalMs;
+    public static long DefaultAlarmIntervalMs => Settings.Alarm.IntervalMs;
 
     // Wake Lock
-    public static int WakeLockTimeoutMs => _settings.WakeLock.TimeoutMs;
-    public static int RecentRotationThresholdSeconds => _settings.WakeLock.RecentRotationThresholdSeconds;
+    public static int WakeLockTimeoutMs => Settings.WakeLock.TimeoutMs;
+    public static int RecentRotationThresholdSeconds => Settings.WakeLock.RecentRotationThresholdSeconds;
 
     // Gallery
-    public static int GalleryPageSize => _settings.Gallery.PageSize;
-    public static int GalleryManifestTtlMinutes => _settings.Gallery.ManifestTtlMinutes;
-    public static int GalleryThumbnailMaxPixels => _settings.Gallery.ThumbnailMaxPixels;
-    public static int GalleryPreviewMaxPixels => _settings.Gallery.PreviewMaxPixels;
-    public static int GalleryMaxParallelThumbnailJobs => _settings.Gallery.MaxParallelThumbnailJobs;
-    public static int GalleryViewportLookahead => _settings.Gallery.ViewportLookahead;
-    public static long GalleryMaxThumbCacheSizeBytes => _settings.Gallery.MaxThumbCacheSizeBytes;
-    public static long GalleryMaxPreviewCacheSizeBytes => _settings.Gallery.MaxPreviewCacheSizeBytes;
+    public static int GalleryPageSize => Settings.Gallery.PageSize;
+    public static int GalleryManifestTtlMinutes => Settings.Gallery.ManifestTtlMinutes;
+    public static int GalleryThumbnailMaxPixels => Settings.Gallery.ThumbnailMaxPixels;
+    public static int GalleryPreviewMaxPixels => Settings.Gallery.PreviewMaxPixels;
+    public static int GalleryMaxParallelThumbnailJobs => Settings.Gallery.MaxParallelThumbnailJobs;
+    public static int GalleryViewportLookahead => Settings.Gallery.ViewportLookahead;
+    public static long GalleryMaxThumbCacheSizeBytes => Settings.Gallery.MaxThumbCacheSizeBytes;
+    public static long GalleryMaxPreviewCacheSizeBytes => Settings.Gallery.MaxPreviewCacheSizeBytes;
 
     // App
-    public static string DefaultAppTheme => _settings.App.DefaultTheme;
-    public static int PromptMaxLength => _settings.App.PromptMaxLength;
+    public static string DefaultAppTheme => Settings.App.DefaultTheme;
+    public static int PromptMaxLength => Settings.App.PromptMaxLength;
     public const string AppThemePreferenceKey = "AppTheme";
     public const string DarkThemeValue = "Dark";
     public const string LightThemeValue = "Light";
     public const string AutoUpdateCheckPreferenceKey = "AutoUpdateCheck";
 
     // Smart Auto-Framing
-    public static bool AutoFramingEnabledByDefault => _settings.AutoFraming.EnabledByDefault;
-    public static int AutoFramingCacheTtlDays => _settings.AutoFraming.CacheTtlDays;
-    public static int AutoFramingMaxCacheEntries => _settings.AutoFraming.MaxCacheEntries;
+    public static bool AutoFramingEnabledByDefault => Settings.AutoFraming.EnabledByDefault;
+    public static int AutoFramingCacheTtlDays => Settings.AutoFraming.CacheTtlDays;
+    public static int AutoFramingMaxCacheEntries => Settings.AutoFraming.MaxCacheEntries;
     public const string AutoFramingPreferenceKey = "AutoFramingEnabled";
 
     // Recent-Repeat Prevention
-    public static bool DeduplicationEnabledByDefault => _settings.Deduplication.EnabledByDefault;
-    public static int DeduplicationRotationWindow => _settings.Deduplication.RecentRotationWindow;
-    public static int DeduplicationTimeWindowMinutes => _settings.Deduplication.RecentTimeWindowMinutes;
-    public static int DeduplicationMaxDistinctImages => _settings.Deduplication.MaxDistinctImages;
-    public static int DeduplicationMaxEntriesPerCollection => _settings.Deduplication.MaxEntriesPerCollection;
-    public static int DeduplicationHistoryMaxAgeHours => _settings.Deduplication.HistoryMaxAgeHours;
+    public static bool DeduplicationEnabledByDefault => Settings.Deduplication.EnabledByDefault;
+    public static int DeduplicationRotationWindow => Settings.Deduplication.RecentRotationWindow;
+    public static int DeduplicationTimeWindowMinutes => Settings.Deduplication.RecentTimeWindowMinutes;
+    public static int DeduplicationMaxDistinctImages => Settings.Deduplication.MaxDistinctImages;
+    public static int DeduplicationMaxEntriesPerCollection => Settings.Deduplication.MaxEntriesPerCollection;
+    public static int DeduplicationHistoryMaxAgeHours => Settings.Deduplication.HistoryMaxAgeHours;
 
     /// <summary>
     /// Face detection ships only in the Android build, because wallpaper management itself is
@@ -84,15 +101,15 @@ public static class AppConstants
     /// </summary>
     public static Services.Imaging.AutoFramingOptions CreateAutoFramingOptions() => new()
     {
-        EdgeMarginRatio = _settings.AutoFraming.EdgeMarginRatio,
-        SizeToleranceRatio = _settings.AutoFraming.SizeToleranceRatio,
-        ShapeToleranceRatio = _settings.AutoFraming.ShapeToleranceRatio,
-        RelativeFaceAreaRatio = _settings.AutoFraming.RelativeFaceAreaRatio,
-        TorsoExtendRatio = _settings.AutoFraming.TorsoExtendRatio,
-        TopMarginRatio = _settings.AutoFraming.TopMarginRatio,
-        MinConfidence = _settings.AutoFraming.MinConfidence,
-        MaxPixels = _settings.AutoFraming.DetectionMaxPixels,
-        MinFaceSizeInModelPixels = _settings.AutoFraming.MinFaceSizeInModelPixels,
-        DetectionTimeoutMs = _settings.AutoFraming.DetectionTimeoutMs
+        EdgeMarginRatio = Settings.AutoFraming.EdgeMarginRatio,
+        SizeToleranceRatio = Settings.AutoFraming.SizeToleranceRatio,
+        ShapeToleranceRatio = Settings.AutoFraming.ShapeToleranceRatio,
+        RelativeFaceAreaRatio = Settings.AutoFraming.RelativeFaceAreaRatio,
+        TorsoExtendRatio = Settings.AutoFraming.TorsoExtendRatio,
+        TopMarginRatio = Settings.AutoFraming.TopMarginRatio,
+        MinConfidence = Settings.AutoFraming.MinConfidence,
+        MaxPixels = Settings.AutoFraming.DetectionMaxPixels,
+        MinFaceSizeInModelPixels = Settings.AutoFraming.MinFaceSizeInModelPixels,
+        DetectionTimeoutMs = Settings.AutoFraming.DetectionTimeoutMs
     };
 }
