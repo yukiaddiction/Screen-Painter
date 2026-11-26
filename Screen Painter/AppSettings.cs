@@ -1,3 +1,5 @@
+using Screen_Painter.Services.Imaging;
+
 namespace Screen_Painter;
 
 public class AppSettings
@@ -109,34 +111,34 @@ public class AutoFramingSettings
     public bool EnabledByDefault { get; set; }
 
     /// <summary>How close to a screen side edge the subject may sit before the picture is panned.</summary>
-    public double EdgeMarginRatio { get; set; } = 0.05;
+    public double EdgeMarginRatio { get; set; } = AutoFramingOptions.DefaultEdgeMarginRatio;
 
     /// <summary>How close the source's pixel size must be to the screen to need no framing at all.</summary>
-    public double SizeToleranceRatio { get; set; } = 0.20;
+    public double SizeToleranceRatio { get; set; } = AutoFramingOptions.DefaultSizeToleranceRatio;
 
     /// <summary>How close the source's aspect ratio must be to the screen's to need no framing at all.</summary>
-    public double ShapeToleranceRatio { get; set; } = 0.03;
+    public double ShapeToleranceRatio { get; set; } = AutoFramingOptions.DefaultShapeToleranceRatio;
 
     /// <summary>How far below the face the subject continues, as a multiple of face height.</summary>
-    public double TorsoExtendRatio { get; set; } = 2.4;
+    public double TorsoExtendRatio { get; set; } = AutoFramingOptions.DefaultTorsoExtendRatio;
 
     /// <summary>How large a face must be, relative to the largest one, to join the subject group.</summary>
-    public double RelativeFaceAreaRatio { get; set; } = 0.40;
+    public double RelativeFaceAreaRatio { get; set; } = AutoFramingOptions.DefaultRelativeFaceAreaRatio;
 
     /// <summary>Guaranteed headroom above the face, as a fraction of screen height.</summary>
-    public double TopMarginRatio { get; set; } = 0.03;
+    public double TopMarginRatio { get; set; } = AutoFramingOptions.DefaultTopMarginRatio;
 
     /// <summary>Detection confidence floor.</summary>
-    public double MinConfidence { get; set; } = 0.5;
+    public double MinConfidence { get; set; } = AutoFramingOptions.DefaultMinConfidence;
 
     /// <summary>Long edge, in pixels, that an image is downscaled to before inference.</summary>
-    public int DetectionMaxPixels { get; set; } = 640;
+    public int DetectionMaxPixels { get; set; } = AutoFramingOptions.DefaultMaxPixels;
 
     /// <summary>Minimum accepted face box in inference pixels.</summary>
-    public int MinFaceSizeInModelPixels { get; set; } = 24;
+    public int MinFaceSizeInModelPixels { get; set; } = AutoFramingOptions.DefaultMinFaceSizeInModelPixels;
 
     /// <summary>Wall-clock ceiling for a single detection, in milliseconds.</summary>
-    public int DetectionTimeoutMs { get; set; } = 4000;
+    public int DetectionTimeoutMs { get; set; } = AutoFramingOptions.DefaultDetectionTimeoutMs;
 
     /// <summary>How long a cached detection stays valid, in days.</summary>
     public int CacheTtlDays { get; set; } = 30;

@@ -38,14 +38,14 @@ public class BootReceiver : BroadcastReceiver
 
         if (!IsHandledAction(intent.Action))
         {
-            GetLogger().LogDebug("BootReceiver ignored action {Action}", intent.Action);
+            AndroidLog.For<BootReceiver>().LogDebug("BootReceiver ignored action {Action}", intent.Action);
             return;
         }
 
         var pendingResult = GoAsync();
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
-            var log = GetLogger();
+            var log = AndroidLog.For<BootReceiver>();
             try
             {
                 log.LogInformation("Boot completed ({Action}) — checking for enabled collections", intent.Action);
@@ -77,17 +77,9 @@ public class BootReceiver : BroadcastReceiver
                 if (startService)
                 {
                     log.LogInformation("Starting foreground service after boot");
-                    var serviceIntent = new Intent(context, typeof(WallpaperForegroundService));
                     try
                     {
-                        if (OperatingSystem.IsAndroidVersionAtLeast(26))
-                        {
-                            context.StartForegroundService(serviceIntent);
-                        }
-                        else
-                        {
-                            context.StartService(serviceIntent);
-                        }
+                        ServiceStarter.Start(context);
                     }
                     catch (System.Exception startEx)
                     {
@@ -117,11 +109,5 @@ public class BootReceiver : BroadcastReceiver
         => action == Intent.ActionBootCompleted
            || action == LockedBootCompletedAction
            || action == MyPackageReplacedAction;
-
-    private static ILogger GetLogger()
-    {
-        var factory = ServiceAccessor.GetService<ILoggerFactory>();
-        return factory != null ? factory.CreateLogger("ScreenPainter.Platform") : NullLogger.Instance;
-    }
 }
 #endif

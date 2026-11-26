@@ -3,7 +3,7 @@ using Screen_Painter.ViewModels;
 
 namespace Screen_Painter.Views;
 
-public partial class ImageEditorPage : ContentPage
+public partial class ImageEditorPage : BaseContentPage
 {
     private readonly ImageEditorViewModel _viewModel;
 
@@ -39,17 +39,7 @@ public partial class ImageEditorPage : ContentPage
         }
     }
 
-    private async void OnBackClicked(object sender, EventArgs e)
-    {
-        try
-        {
-            await ShellHelper.GoToAsync("..");
-        }
-        catch (System.Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ImageEditor Back Error]: {ex}");
-        }
-    }
+    private async void OnBackClicked(object sender, EventArgs e) => await GoBackAsync("ImageEditor");
 
     /// <summary>
     /// Dropping the per-image framing hands this picture back to the collection default, so the

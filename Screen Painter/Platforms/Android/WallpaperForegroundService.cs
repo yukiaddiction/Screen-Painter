@@ -71,12 +71,6 @@ public class WallpaperForegroundService : Service
 
     public override IBinder? OnBind(Intent? intent) => null;
 
-    private ILogger GetLogger()
-    {
-        var factory = ServiceAccessor.GetService<ILoggerFactory>();
-        return factory != null ? factory.CreateLogger("ScreenPainter.Platform") : NullLogger.Instance;
-    }
-
     public override void OnCreate()
     {
         base.OnCreate();
@@ -107,7 +101,7 @@ public class WallpaperForegroundService : Service
             // StartForeground can throw (e.g. ForegroundServiceStartNotAllowedException on
             // Android 12+). Stop cleanly and let the watchdog alarm retry later instead of
             // crashing the whole process.
-            GetLogger().LogError(ex, "StartForeground failed — stopping service, watchdog will retry");
+            AndroidLog.For<WallpaperForegroundService>().LogError(ex, "StartForeground failed — stopping service, watchdog will retry");
             try { AlarmReceiver.Schedule(this); } catch { }
             StopSelf();
 
@@ -120,12 +114,12 @@ public class WallpaperForegroundService : Service
         // concurrently and no duplicate-start guard is needed here.
         if (_timerCts != null && !_timerCts.IsCancellationRequested)
         {
-            GetLogger().LogDebug("Foreground service already running — skipping reinit");
+            AndroidLog.For<WallpaperForegroundService>().LogDebug("Foreground service already running — skipping reinit");
             AlarmReceiver.Schedule(this);
             return StartCommandResult.Sticky;
         }
 
-        GetLogger().LogInformation("Foreground service started");
+        AndroidLog.For<WallpaperForegroundService>().LogInformation("Foreground service started");
 
         CancellationToken loopToken;
         lock (_timerCtsLock)
@@ -162,7 +156,7 @@ public class WallpaperForegroundService : Service
     {
         try
         {
-            GetLogger().LogWarning("Foreground service timeout reached (startId: {StartId}) — stopping and scheduling restart", startId);
+            AndroidLog.For<WallpaperForegroundService>().LogWarning("Foreground service timeout reached (startId: {StartId}) — stopping and scheduling restart", startId);
             AlarmReceiver.Schedule(this);
             // Stop the polling loop as well: StopSelf alone leaves it running, so the
             // watchdog restart would then produce two concurrent loops. Cancelled, not
@@ -176,7 +170,7 @@ public class WallpaperForegroundService : Service
         }
         catch (Exception ex)
         {
-            GetLogger().LogError(ex, "Error handling service timeout");
+            AndroidLog.For<WallpaperForegroundService>().LogError(ex, "Error handling service timeout");
         }
     }
 
@@ -188,7 +182,7 @@ public class WallpaperForegroundService : Service
     {
         try
         {
-            GetLogger().LogInformation("Task removed — scheduling watchdog restart");
+            AndroidLog.For<WallpaperForegroundService>().LogInformation("Task removed — scheduling watchdog restart");
             AlarmReceiver.Schedule(this);
         }
         catch
@@ -223,7 +217,7 @@ public class WallpaperForegroundService : Service
             var plan = PlanPolling(collections);
             if (!plan.HasEnabled)
             {
-                GetLogger().LogInformation("No enabled collections — stopping foreground service; watchdog will restart when enabled");
+                AndroidLog.For<WallpaperForegroundService>().LogInformation("No enabled collections — stopping foreground service; watchdog will restart when enabled");
                 StopSelf();
                 return;
             }
@@ -236,7 +230,7 @@ public class WallpaperForegroundService : Service
             }
             catch (Exception ex)
             {
-                GetLogger().LogError(ex, "Timer loop error");
+                AndroidLog.For<WallpaperForegroundService>().LogError(ex, "Timer loop error");
             }
 
             // OnVisible detects the home-screen ↔ app transition in UsageStats. It is only
@@ -251,7 +245,7 @@ public class WallpaperForegroundService : Service
                 }
                 catch (Exception ex)
                 {
-                    GetLogger().LogError(ex, "OnVisible home trigger error");
+                    AndroidLog.For<WallpaperForegroundService>().LogError(ex, "OnVisible home trigger error");
                 }
             }
 
@@ -262,7 +256,7 @@ public class WallpaperForegroundService : Service
             elapsedSeconds += delaySeconds;
             if (tickCount % 60 == 0)
             {
-                GetLogger().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} total rotations",
+                AndroidLog.For<WallpaperForegroundService>().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} total rotations",
                     elapsedSeconds / 60,
                     Gate.Count);
             }
@@ -365,7 +359,7 @@ public class WallpaperForegroundService : Service
             var now = DateTime.UtcNow;
             if ((now - _lastEvaluationSkipLog).TotalMinutes >= 5)
             {
-                GetLogger().LogWarning("Timer eval — previous evaluation still in progress ({Skips} skips over {Minutes:F0} min)",
+                AndroidLog.For<WallpaperForegroundService>().LogWarning("Timer eval — previous evaluation still in progress ({Skips} skips over {Minutes:F0} min)",
                     skipped, (now - _lastEvaluationSkipLog).TotalMinutes);
                 Interlocked.Exchange(ref _evaluationSkipCount, 0);
                 _lastEvaluationSkipLog = now;
@@ -373,7 +367,7 @@ public class WallpaperForegroundService : Service
             return;
         }
 
-        var log = GetLogger();
+        var log = AndroidLog.For<WallpaperForegroundService>();
         try
         {
             var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
@@ -399,40 +393,33 @@ public class WallpaperForegroundService : Service
                 return;
             }
 
-            int rotated = 0;
             int deferred = 0;
-            int cooldownSkip = 0;
-
-            foreach (var collection in activeTimerCollections)
+            if (isKeyguardLocked)
             {
-                if (!Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow))
-                    continue;
-
-                if (collection.Target == TargetScreen.Both || collection.Target == TargetScreen.Home)
+                foreach (var collection in activeTimerCollections.Where(c =>
+                             Gate.ShouldRotateTimerCollection(c, DateTime.UtcNow) &&
+                             (c.Target == TargetScreen.Both || c.Target == TargetScreen.Home)))
                 {
-                    if (isKeyguardLocked)
-                    {
-                        log.LogDebug("Rotation deferred (keyguard locked) — collection: {Name}, target: {Target}",
-                            collection.Name, collection.Target);
-                        deferred++;
-                        continue;
-                    }
+                    log.LogDebug("Rotation deferred (keyguard locked) — collection: {Name}, target: {Target}",
+                        collection.Name, collection.Target);
+                    deferred++;
                 }
-
-                // Atomically claim the rotation window; a simultaneous screen-wake
-                // event competing for the same collection will lose the CAS and skip.
-                if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.UtcNow))
-                {
-                    cooldownSkip++;
-                    continue;
-                }
-
-                var target = collection.Target;
-                log.LogInformation("Timer trigger: applying wallpaper — collection: {Name}, target: {Target}",
-                    collection.Name, target);
-                await RotateAndCommitAsync(rotationService, collection, target, log);
-                rotated++;
             }
+
+            // Atomically claim the rotation window; a simultaneous screen-wake event competing for
+            // the same collection will lose the CAS and skip. The keyguard-deferred collections were
+            // already counted above, so they are excluded from this pass.
+            var (rotated, cooldownSkip) = await RotateMatchingAsync(
+                activeTimerCollections,
+                rotationService,
+                log,
+                collection => Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow) &&
+                              (!isKeyguardLocked ||
+                               (collection.Target != TargetScreen.Both && collection.Target != TargetScreen.Home)),
+                MinimumRotationCooldownSeconds,
+                () => DateTime.UtcNow,
+                collection => log.LogInformation("Timer trigger: applying wallpaper — collection: {Name}, target: {Target}",
+                    collection.Name, collection.Target));
 
             if (rotated > 0 || deferred > 0 || cooldownSkip > 0)
             {
@@ -572,7 +559,7 @@ public class WallpaperForegroundService : Service
         }
         catch (Exception ex)
         {
-            GetLogger().LogWarning(ex, "UsageEvents scan failed");
+            AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "UsageEvents scan failed");
         }
 
         return latest;
@@ -583,7 +570,7 @@ public class WallpaperForegroundService : Service
         if (Interlocked.Exchange(ref _onVisibleCheckInProgress, 1) == 1)
             return;
 
-        var log = GetLogger();
+        var log = AndroidLog.For<WallpaperForegroundService>();
         try
         {
             if (IsKeyguardLocked())
@@ -676,6 +663,41 @@ public class WallpaperForegroundService : Service
     }
 
     /// <summary>
+    /// Claims and rotates every collection matching <paramref name="filter"/>. The trigger-specific
+    /// parts stay at the call site: the cooldown window, the clock (some triggers compare local
+    /// time, the timer uses UTC) and the log lines.
+    /// </summary>
+    private static async Task<(int Rotated, int ClaimSkipped)> RotateMatchingAsync(
+        IEnumerable<WallpaperCollection> collections,
+        IWallpaperRotationService rotationService,
+        ILogger log,
+        Func<WallpaperCollection, bool> filter,
+        double cooldownSeconds,
+        Func<DateTime> now,
+        Action<WallpaperCollection> onRotating,
+        Action<WallpaperCollection>? onClaimSkipped = null)
+    {
+        int rotated = 0;
+        int claimSkipped = 0;
+
+        foreach (var collection in collections.Where(filter))
+        {
+            if (!Gate.TryBeginRotation(collection.Id, cooldownSeconds, now()))
+            {
+                claimSkipped++;
+                onClaimSkipped?.Invoke(collection);
+                continue;
+            }
+
+            onRotating(collection);
+            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
+            rotated++;
+        }
+
+        return (rotated, claimSkipped);
+    }
+
+    /// <summary>
     /// Entry point invoked by <see cref="ScreenAwakeReceiver"/>. Forwards the screen event to the
     /// long-lived service instance so the (potentially slow) wallpaper work runs outside the
     /// BroadcastReceiver's ~10s execution limit. Returns false if no live service is available.
@@ -708,7 +730,7 @@ public class WallpaperForegroundService : Service
 
     private void HandleHomeKeyEvent()
     {
-        var log = GetLogger();
+        var log = AndroidLog.For<WallpaperForegroundService>();
         var wakeLock = AcquireScreenEventWakeLock(log);
 
         _ = Task.Run(async () =>
@@ -765,17 +787,15 @@ public class WallpaperForegroundService : Service
             return;
         }
 
-        foreach (var collection in active)
-        {
-            if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.Now))
-            {
-                log.LogDebug("OnVisible ({Mode}) skipped — collection: {Name}", mode, collection.Name);
-                continue;
-            }
-
-            log.LogInformation("OnVisible ({Mode}): applying wallpaper — collection: {Name}, target: {Target}", mode, collection.Name, collection.Target);
-            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
-        }
+        await RotateMatchingAsync(
+            active,
+            rotationService,
+            log,
+            _ => true,
+            MinimumRotationCooldownSeconds,
+            () => DateTime.Now,
+            collection => log.LogInformation("OnVisible ({Mode}): applying wallpaper — collection: {Name}, target: {Target}", mode, collection.Name, collection.Target),
+            collection => log.LogDebug("OnVisible ({Mode}) skipped — collection: {Name}", mode, collection.Name));
     }
 
     private void HandleScreenEvent(bool isScreenOff)
@@ -789,11 +809,11 @@ public class WallpaperForegroundService : Service
 
         if (!_lastKnownActive)
         {
-            GetLogger().LogDebug("Screen event ignored — no enabled collections");
+            AndroidLog.For<WallpaperForegroundService>().LogDebug("Screen event ignored — no enabled collections");
             return;
         }
 
-        EnsureScreenEventPump(GetLogger());
+        EnsureScreenEventPump(AndroidLog.For<WallpaperForegroundService>());
         _screenEvents.Writer.TryWrite(isScreenOff);
     }
 
@@ -808,7 +828,7 @@ public class WallpaperForegroundService : Service
 
     private async Task PumpScreenEventsAsync()
     {
-        var log = GetLogger();
+        var log = AndroidLog.For<WallpaperForegroundService>();
         try
         {
             await foreach (bool isScreenOff in _screenEvents.Reader.ReadAllAsync())
@@ -907,17 +927,15 @@ public class WallpaperForegroundService : Service
             return;
         }
 
-        foreach (var collection in activeAwake)
-        {
-            if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.Now))
-            {
-                log.LogInformation("ScreenAwake skipped (rotation claimed by another trigger) — collection: {Name}", collection.Name);
-                continue;
-            }
-
-            log.LogInformation("ScreenAwake trigger: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target);
-            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
-        }
+        await RotateMatchingAsync(
+            activeAwake,
+            rotationService,
+            log,
+            _ => true,
+            MinimumRotationCooldownSeconds,
+            () => DateTime.Now,
+            collection => log.LogInformation("ScreenAwake trigger: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target),
+            collection => log.LogInformation("ScreenAwake skipped (rotation claimed by another trigger) — collection: {Name}", collection.Name));
     }
 
     private static async Task ApplyScreenAwakeFailSafeAsync(
@@ -926,22 +944,19 @@ public class WallpaperForegroundService : Service
         ILogger log)
     {
         var activeAwake = collections.Where(c => c.IsEnabled && c.IsScreenAwakeEnabled).ToList();
-        foreach (var collection in activeAwake)
-        {
-            // Only rotate if the last rotation is older than the recent-threshold window.
-            // TryBeginRotation atomically claims the window so a concurrent timer tick
-            // cannot also rotate the same collection.
-            if (Gate.TryBeginRotation(collection.Id, AppConstants.RecentRotationThresholdSeconds, DateTime.Now))
-            {
-                log.LogInformation("ScreenAwake fail-safe: applying wallpaper — collection: {Name}, target: {Target}",
-                    collection.Name, collection.Target);
-                await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
-            }
-            else
-            {
-                log.LogDebug("ScreenAwake fail-safe: skipped (rotated recently) — collection: {Name}", collection.Name);
-            }
-        }
+
+        // Only rotate if the last rotation is older than the recent-threshold window.
+        // TryBeginRotation atomically claims the window so a concurrent timer tick
+        // cannot also rotate the same collection.
+        await RotateMatchingAsync(
+            activeAwake,
+            rotationService,
+            log,
+            _ => true,
+            AppConstants.RecentRotationThresholdSeconds,
+            () => DateTime.Now,
+            collection => log.LogInformation("ScreenAwake fail-safe: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target),
+            collection => log.LogDebug("ScreenAwake fail-safe: skipped (rotated recently) — collection: {Name}", collection.Name));
     }
 
     private static async Task ApplyDeferredTimerRotationsAsync(
@@ -950,17 +965,14 @@ public class WallpaperForegroundService : Service
         ILogger log)
     {
         var activeTimer = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
-        foreach (var collection in activeTimer)
-        {
-            if (!Gate.ShouldRotateTimerCollection(collection, DateTime.Now))
-                continue;
-
-            if (!Gate.TryBeginRotation(collection.Id, MinimumRotationCooldownSeconds, DateTime.Now))
-                continue;
-
-            log.LogInformation("Timer trigger on unlock: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target);
-            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
-        }
+        await RotateMatchingAsync(
+            activeTimer,
+            rotationService,
+            log,
+            collection => Gate.ShouldRotateTimerCollection(collection, DateTime.Now),
+            MinimumRotationCooldownSeconds,
+            () => DateTime.Now,
+            collection => log.LogInformation("Timer trigger on unlock: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target));
     }
 
     private void RegisterAwakeReceiver()
@@ -989,7 +1001,7 @@ public class WallpaperForegroundService : Service
             }
             catch (Exception ex)
             {
-                GetLogger().LogWarning(ex, "Failed to register HomeKeyReceiver — ACTION_CLOSE_SYSTEM_DIALOGS restricted on this device/API level. OnVisible will only fire on unlock.");
+                AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "Failed to register HomeKeyReceiver — ACTION_CLOSE_SYSTEM_DIALOGS restricted on this device/API level. OnVisible will only fire on unlock.");
                 _homeKeyReceiver = null;
             }
         }
@@ -1048,7 +1060,7 @@ public class WallpaperForegroundService : Service
 
     public override void OnDestroy()
     {
-        GetLogger().LogInformation("Foreground service stopping");
+        AndroidLog.For<WallpaperForegroundService>().LogInformation("Foreground service stopping");
         _timerCts?.Cancel();
         _timerCts?.Dispose();
         _timerCts = null;

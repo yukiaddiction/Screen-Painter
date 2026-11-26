@@ -12,6 +12,7 @@ using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
 using Screen_Painter.Services;
 using Screen_Painter.Services.Cache;
+using Screen_Painter.Services.Imaging;
 using Screen_Painter.Services.Scheduling;
 using Screen_Painter.Services.Security;
 using Screen_Painter.Services.Storage;
@@ -26,7 +27,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly ISecureStorageService _secureStorage;
     private readonly ICloudAccountService _cloudAccountService;
     private readonly ICacheManager _cacheManager;
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly IWallpaperActionService _wallpaperActions;
     private readonly IDialogService _dialogs;
     private readonly IFolderPicker _folderPicker;
@@ -80,7 +81,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             OnPropertyChanged();
             // Persisted the moment it is flipped: the switch is a single setting rather than part of
             // the form, so leaving the page without tapping Save must not silently lose it.
-            _ = SaveAutoFramingAsync();
+            _ = SaveSettingAsync("CollectionDetail AutoFraming Save Error");
         }
     }
 
@@ -107,7 +108,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             OnPropertyChanged();
             // Persisted the moment it is flipped, for the same reason as the framing switch: it is a
             // single setting rather than part of the form.
-            _ = SaveAvoidRecentRepeatsAsync();
+            _ = SaveSettingAsync("CollectionDetail Repeat Prevention Save Error");
         }
     }
 
@@ -204,6 +205,13 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     public bool IsFridaySelected { get => IsDaySelected(DayOfWeek.Friday); set => SetDay(DayOfWeek.Friday, value); }
     public bool IsSaturdaySelected { get => IsDaySelected(DayOfWeek.Saturday); set => SetDay(DayOfWeek.Saturday, value); }
 
+    /// <summary>
+    /// The seven chip rows, rendered by a BindableLayout. Each chip owns its command and reports
+    /// its selected state from <see cref="CurrentCollection"/>; the page no longer repeats seven
+    /// Border blocks with one DataTrigger each.
+    /// </summary>
+    public IReadOnlyList<WeekdayChip> Days { get; }
+
     public ICommand SaveCommand { get; }
     public ICommand ReapplyNowCommand { get; }
     public ICommand AddLocalFolderCommand { get; }
@@ -232,7 +240,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         ISecureStorageService secureStorage,
         ICloudAccountService cloudAccountService,
         ICacheManager cacheManager,
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         IWallpaperActionService wallpaperActions,
         IDialogService? dialogService = null,
         IFolderPicker? folderPicker = null)
@@ -241,11 +249,22 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         _secureStorage = secureStorage;
         _cloudAccountService = cloudAccountService;
         _cacheManager = cacheManager;
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _wallpaperActions = wallpaperActions;
         _dialogs = dialogService ?? new ShellDialogService();
         _folderPicker = folderPicker ?? FolderPicker.Default;
         Title = "Edit Collection";
+
+        Days = new List<WeekdayChip>
+        {
+            new(DayOfWeek.Sunday, "S", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Monday, "M", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Tuesday, "T", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Wednesday, "W", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Thursday, "T", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Friday, "F", IsDaySelected, day => SetDay(day, !IsDaySelected(day))),
+            new(DayOfWeek.Saturday, "S", IsDaySelected, day => SetDay(day, !IsDaySelected(day)))
+        };
 
         SaveCommand = new AsyncCommand(async () => await SaveAsync());
         ReapplyNowCommand = new AsyncCommand(async () => await ReapplyNowAsync());
@@ -334,7 +353,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         }
     }
 
-    private void SetDay(DayOfWeek day, bool value) { ToggleDay(day, value); OnPropertyChanged(); }
+    private void SetDay(DayOfWeek day, bool value) { ToggleDay(day, value); RefreshDayProperties(); }
 
     /// <summary>
     /// Comparable form of a local folder path: trimmed, separators unified, trailing separator
@@ -440,7 +459,11 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         OnPropertyChanged(nameof(IsAvoidRecentRepeatsEnabled));
     }
 
-    private async Task SaveAutoFramingAsync()
+    /// <summary>
+    /// Autosaves one setting flip. The switch handlers used to carry identical try/catch copies with
+    /// only the debug label differing; the label is now the argument.
+    /// </summary>
+    private async Task SaveSettingAsync(string errorLabel)
     {
         try
         {
@@ -448,19 +471,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[CollectionDetail AutoFraming Save Error]: {ex.Message}");
-        }
-    }
-
-    private async Task SaveAvoidRecentRepeatsAsync()
-    {
-        try
-        {
-            await SaveCollectionSafeAsync();
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Repeat Prevention Save Error]: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[{errorLabel}]: {ex.Message}");
         }
     }
 
@@ -469,6 +480,11 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         foreach (DayOfWeek day in Enum.GetValues(typeof(DayOfWeek)))
         {
             OnPropertyChanged($"Is{day}Selected");
+        }
+
+        foreach (var chip in Days)
+        {
+            chip.RefreshSelection();
         }
     }
 
@@ -527,8 +543,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private async Task ReapplyNowAsync()
     {
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
             if (CurrentCollection.TimerIntervalMinutes < 1)
                 CurrentCollection.TimerIntervalMinutes = 1;
@@ -544,7 +559,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
             foreach (var folder in CurrentCollection.Folders)
             {
-                var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
+                var provider = _providerResolver.Resolve(folder.Type);
                 if (provider != null)
                 {
                     if (folder.Type == StorageType.Local)
@@ -552,7 +567,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
                         var files = await provider.ListImageIdentifiersAsync(folder);
                         if (files.Any())
                         {
-                        selectedImage = files[Random.Shared.Next(files.Count)];
+                            selectedImage = RandomImagePicker.Pick(files);
                             break;
                         }
                     }
@@ -580,15 +595,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             {
                 await _dialogs.DisplayAlertAsync("No Images Found", "No images found in configured folders to apply.", "OK");
             }
-        }
-        catch (Exception ex)
-        {
-            await _dialogs.DisplayAlertAsync("Re-apply Error", ex.Message, "OK");
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, ex => _dialogs.DisplayAlertAsync("Re-apply Error", ex.Message, "OK"));
     }
 
     /// <summary>
@@ -694,11 +701,48 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private async Task EditFramingAsync()
     {
-        await ShellHelper.GoToAsync($"ImageEditorPage?collectionId={CurrentCollection.Id}");
+        await ShellHelper.GoToAsync(Routes.ImageEditor(CurrentCollection.Id));
     }
 
     private async Task BrowsePicturesAsync()
     {
         await ShellHelper.GoToAsync($"CollectionGalleryPage?collectionId={CurrentCollection.Id}");
     }
+}
+
+/// <summary>
+/// One weekday chip in the schedule row. Selection is read from the collection on every getter, so
+/// saving, loading or toggling a day needs no second copy of the seven booleans.
+/// </summary>
+public sealed class WeekdayChip : BaseViewModel
+{
+    private readonly Func<DayOfWeek, bool> _isSelected;
+    private readonly Action<DayOfWeek> _toggle;
+
+    public WeekdayChip(
+        DayOfWeek day,
+        string label,
+        Func<DayOfWeek, bool> isSelected,
+        Action<DayOfWeek> toggle)
+    {
+        Day = day;
+        Label = label;
+        _isSelected = isSelected;
+        _toggle = toggle;
+        ToggleCommand = new Command(() =>
+        {
+            _toggle(Day);
+            OnPropertyChanged(nameof(IsSelected));
+        });
+    }
+
+    public DayOfWeek Day { get; }
+
+    public string Label { get; }
+
+    public bool IsSelected => _isSelected(Day);
+
+    public ICommand ToggleCommand { get; }
+
+    public void RefreshSelection() => OnPropertyChanged(nameof(IsSelected));
 }

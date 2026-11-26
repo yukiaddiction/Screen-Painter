@@ -91,6 +91,13 @@ public class WebDavStorageProvider : IStorageProvider
     /// </summary>
     private const long MaxPropfindCharacters = 64L * 1024 * 1024;
 
+    /// <summary>
+    /// The single User-Agent both clients send. Some WebDAV servers reject the default .NET agent;
+    /// the browser-style prefix stays because it is what those servers accept, while the trailing
+    /// product token still identifies the app.
+    /// </summary>
+    private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0";
+
     /// <summary>One <c>&lt;d:response&gt;</c> from a PROPFIND multistatus body.</summary>
     private sealed class PropfindEntry
     {
@@ -203,6 +210,55 @@ public class WebDavStorageProvider : IStorageProvider
     }
 
     /// <summary>
+    /// One PROPFIND entry resolved against the account's origin, with the extension decision
+    /// already made. A <c>&lt;d:response&gt;</c> can name a collection or a file, and only an image
+    /// extension makes the latter a picture this provider offers; that rule used to be repeated in
+    /// every listing method.
+    /// </summary>
+    private sealed class ResolvedPropfindEntry
+    {
+        public string Href { get; init; } = string.Empty;
+        public string Url { get; init; } = string.Empty;
+        public bool IsCollection { get; init; }
+        public DateTime? LastModifiedUtc { get; init; }
+        public string Extension { get; init; } = string.Empty;
+        public bool IsImage { get; init; }
+    }
+
+    /// <summary>
+    /// Resolves hrefs and classifies entries. An href outside the account's origin is dropped rather
+    /// than fetched without credentials; see <see cref="WebDavHrefPolicy"/>.
+    /// </summary>
+    private static IEnumerable<ResolvedPropfindEntry> ResolveEntries(
+        IEnumerable<PropfindEntry> entries,
+        Uri? accountOrigin,
+        string finalUrl)
+    {
+        foreach (var entry in entries)
+        {
+            if (string.IsNullOrEmpty(entry.Href))
+                continue;
+
+            var fullUri = WebDavHrefPolicy.Resolve(accountOrigin, finalUrl, entry.Href)?.ToString();
+            if (fullUri is null)
+                continue;
+
+            var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
+            var extension = Path.GetExtension(cleanPath).ToLowerInvariant();
+
+            yield return new ResolvedPropfindEntry
+            {
+                Href = entry.Href,
+                Url = fullUri,
+                IsCollection = entry.IsCollection,
+                LastModifiedUtc = entry.LastModifiedUtc,
+                Extension = extension,
+                IsImage = !entry.IsCollection && ImageExtensions.Valid.Contains(extension)
+            };
+        }
+    }
+
+    /// <summary>
     /// Collects the text of the element the reader is currently on, leaving the reader on its end
     /// tag so the outer loop still sees the boundary of the enclosing element. The streaming reader
     /// has no <c>XElement</c> to hand back, and reading the content element-by-element is what keeps
@@ -272,7 +328,7 @@ public class WebDavStorageProvider : IStorageProvider
             DefaultRequestVersion = HttpVersion.Version11,
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
-        HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0");
+        HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
 
         var downloadHandler = new SocketsHttpHandler
         {
@@ -285,7 +341,7 @@ public class WebDavStorageProvider : IStorageProvider
             DefaultRequestVersion = HttpVersion.Version11,
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
-        DownloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0");
+        DownloadHttpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
     }
 
     public StorageType SupportedType => StorageType.WebDav;
@@ -395,8 +451,7 @@ public class WebDavStorageProvider : IStorageProvider
 
         try
         {
-            var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
-            var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
+            var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
             string normalizedUrl = NormalizeWebDavUrl(folderSource.PathOrUrl);
             var propfind = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
@@ -423,26 +478,15 @@ public class WebDavStorageProvider : IStorageProvider
             int sampleCount = 0;
             int imageMatchCount = 0;
 
-            foreach (var entry in responseEntries)
+            foreach (var entry in ResolveEntries(responseEntries, GetAccountOrigin(folderSource), propfind.FinalUrl))
             {
-                var href = entry.Href;
-                if (string.IsNullOrEmpty(href)) continue;
-
-                // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
-                if (fullUri is null) continue;
-                var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
-                var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
-
-                bool isCollection = entry.IsCollection;
-
                 if (sampleCount < 5)
                 {
-                    sb.AppendLine($"Sample [{sampleCount + 1}]: Href='{href}' | IsCollection={isCollection} | Ext='{ext}'");
+                    sb.AppendLine($"Sample [{sampleCount + 1}]: Href='{entry.Href}' | IsCollection={entry.IsCollection} | Ext='{entry.Extension}'");
                     sampleCount++;
                 }
 
-                if (!isCollection && ImageExtensions.Valid.Contains(ext))
+                if (entry.IsImage)
                 {
                     imageMatchCount++;
                 }
@@ -549,18 +593,13 @@ public class WebDavStorageProvider : IStorageProvider
                 }
 
                 // Handle manual redirect to preserve Basic Auth header
-                if (response.StatusCode == HttpStatusCode.MovedPermanently ||
-                    response.StatusCode == HttpStatusCode.Found ||
-                    response.StatusCode == HttpStatusCode.SeeOther ||
-                    response.StatusCode == HttpStatusCode.TemporaryRedirect ||
-                    (int)response.StatusCode == 308)
+                if (WebDavHrefPolicy.IsRedirectStatus((int)response.StatusCode))
                 {
                     var redirectLocation = response.Headers.Location;
                     response.Dispose();
                     if (redirectLocation != null)
                     {
-                        var baseUri = new Uri(currentUrl);
-                        currentUrl = new Uri(baseUri, redirectLocation).ToString();
+                        currentUrl = WebDavHrefPolicy.ResolveRedirect(currentUrl, redirectLocation);
                         if (!currentUrl.EndsWith('/')) currentUrl += "/";
 
                         // A redirect out of the account's origin is refused: following it would
@@ -675,8 +714,7 @@ public class WebDavStorageProvider : IStorageProvider
             return new List<string>(cachedIndex.Identifiers);
         }
 
-        var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
-        var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
+        var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var resultSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -763,8 +801,7 @@ public class WebDavStorageProvider : IStorageProvider
         {
             ct.ThrowIfCancellationRequested();
 
-            var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
-            var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
+            var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
             var propfind = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, ct);
 
@@ -776,34 +813,22 @@ public class WebDavStorageProvider : IStorageProvider
             var imageSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var folderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var entry in propfind.Entries)
+            foreach (var entry in ResolveEntries(propfind.Entries, GetAccountOrigin(folderSource), propfind.FinalUrl))
             {
-                var href = entry.Href;
-                if (string.IsNullOrEmpty(href)) continue;
-
-                // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
-                if (fullUri is null) continue;
-
                 if (entry.IsCollection)
                 {
-                    if (!string.Equals(fullUri.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) && folderSet.Add(fullUri))
+                    if (!string.Equals(entry.Url.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) && folderSet.Add(entry.Url))
                     {
-                        listing.Subfolders.Add(fullUri);
+                        listing.Subfolders.Add(entry.Url);
                     }
                 }
-                else
+                else if (entry.IsImage && imageSet.Add(entry.Url))
                 {
-                    var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
-                    var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
-                    if (ImageExtensions.Valid.Contains(ext) && imageSet.Add(fullUri))
+                    listing.Images.Add(new WebDavImageEntry
                     {
-                        listing.Images.Add(new WebDavImageEntry
-                        {
-                            Url = fullUri,
-                            LastModifiedUtc = entry.LastModifiedUtc
-                        });
-                    }
+                        Url = entry.Url,
+                        LastModifiedUtc = entry.LastModifiedUtc
+                    });
                 }
             }
 
@@ -871,33 +896,18 @@ public class WebDavStorageProvider : IStorageProvider
 
             var subfolderUrls = new List<string>();
 
-            foreach (var entry in propfind.Entries)
+            foreach (var entry in ResolveEntries(propfind.Entries, GetAccountOrigin(folderSource), propfind.FinalUrl))
             {
-                var href = entry.Href;
-                if (string.IsNullOrEmpty(href)) continue;
-
-                // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
-                if (fullUri is null) continue;
-
                 if (entry.IsCollection)
                 {
-                    if (!string.Equals(fullUri.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(entry.Url.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                     {
-                        subfolderUrls.Add(fullUri);
+                        subfolderUrls.Add(entry.Url);
                     }
                 }
-                else
+                else if (entry.IsImage && resultSet.Add(entry.Url))
                 {
-                    var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
-                    var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
-                    if (ImageExtensions.Valid.Contains(ext))
-                    {
-                        if (resultSet.Add(fullUri))
-                        {
-                            resultList.Add(fullUri);
-                        }
-                    }
+                    resultList.Add(entry.Url);
                 }
             }
 
@@ -932,27 +942,23 @@ public class WebDavStorageProvider : IStorageProvider
 
         try
         {
-            var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
-            var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
+            var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
             var propfind = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
 
             if (!propfind.IsSuccess || propfind.XmlError != null)
                 return result;
 
-            foreach (var entry in propfind.Entries)
+            foreach (var entry in ResolveEntries(propfind.Entries, GetAccountOrigin(folderSource), propfind.FinalUrl))
             {
-                if (!entry.IsCollection || string.IsNullOrEmpty(entry.Href))
+                if (!entry.IsCollection)
                     continue;
 
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, entry.Href)?.ToString();
-                if (fullUri is null) continue;
-
-                if (!string.Equals(fullUri.TrimEnd('/'), targetUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(entry.Url.TrimEnd('/'), targetUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!result.Contains(fullUri))
+                    if (!result.Contains(entry.Url))
                     {
-                        result.Add(fullUri);
+                        result.Add(entry.Url);
                     }
                 }
             }
@@ -1004,8 +1010,7 @@ public class WebDavStorageProvider : IStorageProvider
                 return null;
             }
 
-            var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
-            var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
+            var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
             string currentUrl = imageIdentifier;
             int maxRedirects = AppConstants.MaxHttpRedirects;
@@ -1050,11 +1055,7 @@ public class WebDavStorageProvider : IStorageProvider
                     continue;
                 }
 
-                if (response.StatusCode == HttpStatusCode.MovedPermanently ||
-                    response.StatusCode == HttpStatusCode.Found ||
-                    response.StatusCode == HttpStatusCode.SeeOther ||
-                    response.StatusCode == HttpStatusCode.TemporaryRedirect ||
-                    (int)response.StatusCode == 308)
+                if (WebDavHrefPolicy.IsRedirectStatus((int)response.StatusCode))
                 {
                     var loc = response.Headers.Location;
                     response.Dispose();
@@ -1071,7 +1072,7 @@ public class WebDavStorageProvider : IStorageProvider
                     }
 
                     redirects++;
-                    currentUrl = new Uri(new Uri(currentUrl), loc).ToString();
+                    currentUrl = WebDavHrefPolicy.ResolveRedirect(currentUrl, loc);
 
                     if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                     {

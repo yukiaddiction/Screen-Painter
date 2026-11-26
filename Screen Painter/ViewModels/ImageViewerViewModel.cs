@@ -326,9 +326,8 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         if (item == null || _collection == null || !CanApplyDirectly)
             return;
 
-        try
+        await RunBusyAsync(async () =>
         {
-            IsBusy = true;
             var outcome = await _wallpaperActions.ApplyCollectionImageAsync(_collection, item.Identifier);
 
             if (outcome == WallpaperApplyOutcome.Applied)
@@ -339,15 +338,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
             {
                 await ShellHelper.DisplayAlert("Not Applied", "The wallpaper could not be set on this device.", "OK");
             }
-        }
-        catch (Exception ex)
-        {
-            await ShellHelper.DisplayAlert("Apply Error", ex.Message, "OK");
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, ex => ShellHelper.DisplayAlert("Apply Error", ex.Message, "OK"));
     }
 
     private async Task FrameCurrentAsync()
@@ -356,14 +347,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         if (item == null || string.IsNullOrEmpty(_collectionId))
             return;
 
-        var route = $"ImageEditorPage?collectionId={Uri.EscapeDataString(_collectionId)}" +
-                    $"&imageKey={Uri.EscapeDataString(item.Key)}" +
-                    $"&identifier={Uri.EscapeDataString(item.Identifier)}" +
-                    $"&folderId={Uri.EscapeDataString(item.FolderId)}";
-        if (!string.IsNullOrEmpty(item.ThumbnailPath))
-        {
-            route += $"&previewPath={Uri.EscapeDataString(item.ThumbnailPath)}";
-        }
+        var route = Routes.ImageEditor(_collectionId, item.Key, item.Identifier, item.FolderId, item.ThumbnailPath);
 
         await ShellHelper.GoToAsync(route);
     }

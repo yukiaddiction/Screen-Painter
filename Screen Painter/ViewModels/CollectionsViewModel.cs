@@ -25,7 +25,7 @@ public class CollectionsViewModel : BaseViewModel
 {
     private readonly ICollectionScheduler _scheduler;
     private readonly ICacheManager _cacheManager;
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly IThumbnailService _thumbnailService;
     private readonly IWallpaperActionService _wallpaperActions;
     private readonly IDialogService _dialogs;
@@ -72,7 +72,7 @@ public class CollectionsViewModel : BaseViewModel
     public CollectionsViewModel(
         ICollectionScheduler scheduler,
         ICacheManager cacheManager,
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         IThumbnailService thumbnailService,
         IWallpaperActionService wallpaperActions,
         ILogger<CollectionsViewModel> logger,
@@ -82,7 +82,7 @@ public class CollectionsViewModel : BaseViewModel
     {
         _scheduler = scheduler;
         _cacheManager = cacheManager;
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _thumbnailService = thumbnailService;
         _wallpaperActions = wallpaperActions;
         _logger = logger;
@@ -220,7 +220,7 @@ public class CollectionsViewModel : BaseViewModel
         if (candidates.Count == 0)
             return null;
 
-        return candidates[Random.Shared.Next(candidates.Count)].Identifier;
+        return RandomImagePicker.Pick(candidates).Identifier;
     }
 
     /// <summary>
@@ -288,7 +288,7 @@ public class CollectionsViewModel : BaseViewModel
         if (collection.Folders == null || !collection.Folders.Any())
             return candidates;
 
-        var localProvider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
+        var localProvider = _providerResolver.ResolveLocal();
 
         foreach (var folder in collection.Folders ?? Enumerable.Empty<FolderSource>())
         {
@@ -339,8 +339,7 @@ public class CollectionsViewModel : BaseViewModel
     private async Task ApplyNowAsync(WallpaperCollection? collection)
     {
         if (collection == null) return;
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
             await EnsureRequiredPermissionsAsync();
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
@@ -356,15 +355,7 @@ public class CollectionsViewModel : BaseViewModel
             {
                 await _dialogs.DisplayAlertAsync("No Images Found", $"No images found in '{collection.Name}'. Make sure local or cloud folders contain images.", "OK");
             }
-        }
-        catch (Exception ex)
-        {
-            await _dialogs.DisplayAlertAsync("Apply Error", ex.Message, "OK");
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, ex => _dialogs.DisplayAlertAsync("Apply Error", ex.Message, "OK"));
     }
 
     private async Task AddCollectionAsync()

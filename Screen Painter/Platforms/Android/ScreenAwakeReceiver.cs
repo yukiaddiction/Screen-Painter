@@ -18,7 +18,7 @@ public class ScreenAwakeReceiver : BroadcastReceiver
 
         if (!isScreenOff && !isUserPresent) return;
 
-        var log = GetLogger();
+        var log = AndroidLog.For<ScreenAwakeReceiver>();
         // High-frequency event (every screen off/on): Debug keeps the log file useful.
         log.LogDebug("Screen event: {Event}", isScreenOff ? "ScreenOff" : "UserPresent");
 
@@ -29,12 +29,6 @@ public class ScreenAwakeReceiver : BroadcastReceiver
         {
             log.LogWarning("Screen event dropped — foreground service not running");
         }
-    }
-
-    private static ILogger GetLogger()
-    {
-        var factory = ServiceAccessor.GetService<ILoggerFactory>();
-        return factory != null ? factory.CreateLogger("ScreenPainter.Platform") : NullLogger.Instance;
     }
 }
 #endif

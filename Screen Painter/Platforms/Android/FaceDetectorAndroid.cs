@@ -274,20 +274,9 @@ public class FaceDetectorAndroid : IFaceDetector
     {
         try
         {
-            var options = new BitmapFactory.Options { InJustDecodeBounds = true };
-            using (var stream = OpenStream(context, imagePath))
-            {
-                if (stream == null) return (0, 0);
-                BitmapFactory.DecodeStream(stream, null, options);
-            }
-
-            int orientation;
-            using (var stream = OpenStream(context, imagePath))
-            {
-                orientation = ImageOrientation.Read(stream);
-            }
-
-            return ImageOrientation.RotateSize(options.OutWidth, options.OutHeight, orientation);
+            var (width, height, _, opened) = AndroidBitmapLoader.ReadOrientedSize(context, imagePath,
+                ex => _logger.LogDebug(ex, "Could not open the image stream for face detection"));
+            return opened ? (width, height) : (0, 0);
         }
         catch (Exception ex)
         {
@@ -317,56 +306,16 @@ public class FaceDetectorAndroid : IFaceDetector
                 sampleSize *= 2;
             }
 
-            var decodeOptions = new BitmapFactory.Options
-            {
-                InSampleSize = sampleSize,
-                InPreferredConfig = Bitmap.Config.Argb8888,
-                InScaled = false
-            };
-#pragma warning disable CA1422
-            decodeOptions.InDither = false;
-#pragma warning restore CA1422
-
-            using var stream = OpenStream(context, imagePath);
-            if (stream == null)
-                return null;
-
-            var decoded = BitmapFactory.DecodeStream(stream, null, decodeOptions);
-            if (decoded == null)
-                return null;
-
             // Face boxes are normalized against the bitmap MediaPipe actually sees, so the rotation
             // has to happen before inference: a sideways face is much harder for BlazeFace to find.
-            using var exifStream = OpenStream(context, imagePath);
-            return ImageOrientation.Apply(decoded, ImageOrientation.Read(exifStream));
+            return AndroidBitmapLoader.DecodeSampled(context, imagePath, sampleSize,
+                onOpenError: ex => _logger.LogDebug(ex, "Could not open the image stream for face detection"));
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not decode the image for face detection");
             return null;
         }
-    }
-
-    private Stream? OpenStream(global::Android.Content.Context context, string imagePath)
-    {
-        try
-        {
-            if (imagePath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
-            {
-                var uri = global::Android.Net.Uri.Parse(imagePath);
-                if (uri != null)
-                    return context.ContentResolver?.OpenInputStream(uri);
-            }
-
-            if (File.Exists(imagePath))
-                return File.OpenRead(imagePath);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Could not open the image stream for face detection");
-        }
-
-        return null;
     }
 }
 #endif

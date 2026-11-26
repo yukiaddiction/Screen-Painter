@@ -93,6 +93,21 @@ public static class WebDavHrefPolicy
         return IsSameOrigin(accountOrigin, resolved.AbsoluteUri) ? resolved : null;
     }
 
+    /// <summary>
+    /// True for the status codes a WebDAV client must follow itself: automatic redirect following
+    /// would drop the Basic auth header, so both the PROPFIND and download loops handle these
+    /// explicitly. Kept here so the two loops cannot disagree about which codes count.
+    /// </summary>
+    public static bool IsRedirectStatus(int statusCode)
+        => statusCode is 301 or 302 or 303 or 307 or 308;
+
+    /// <summary>
+    /// Resolves a redirect <c>Location</c> against the URL that produced it. A malformed location
+    /// throws, exactly as the direct <see cref="Uri"/> construction it replaces did.
+    /// </summary>
+    public static string ResolveRedirect(string currentUrl, Uri location)
+        => new Uri(new Uri(currentUrl), location).ToString();
+
     private static bool IsHttpUri(Uri uri)
         => uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp;
 }

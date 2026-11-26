@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+<views:BaseContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:Screen_Painter.ViewModels"
+             xmlns:views="clr-namespace:Screen_Painter.Views"
              x:Class="Screen_Painter.Views.CollectionGalleryPage"
              x:DataType="vm:CollectionGalleryViewModel"
              Title="{Binding Title}"
@@ -87,4 +88,4 @@
             </CollectionView>
         </RefreshView>
     </Grid>
-</ContentPage>
+</views:BaseContentPage>

@@ -1,3 +1,6 @@
+using System;
+using System.IO;
+
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
@@ -8,15 +11,47 @@ namespace Screen_Painter.Services.Imaging;
 public static class ImageIdentity
 {
     /// <summary>
-    /// Identity of a picture named by a local file path. Returns the embedded key when the file came
-    /// out of the cloud cache, and a hash of the path otherwise.
+    /// Directory names the app writes generated key file names into. A 64-hex stem is only a cloud
+    /// key inside one of them; a user's own photo that happens to be named that way is just a photo.
+    /// </summary>
+    private static readonly string[] GeneratedKeyDirectories = { "collection_cache", "thumbs", "previews" };
+
+    /// <summary>
+    /// Identity of a picture named by a local file path. Returns the embedded key when the file sits
+    /// in one of the app's cache directories, and a hash of the path otherwise. The rule itself lives
+    /// in <see cref="ImageKey.ForPath"/>, which needs to be told which root to trust.
     /// </summary>
     public static string FromFilePath(string? filePath)
     {
         if (string.IsNullOrEmpty(filePath))
             return string.Empty;
 
-        var stem = System.IO.Path.GetFileNameWithoutExtension(filePath);
-        return ImageKey.IsKey(stem) ? stem.ToLowerInvariant() : ImageKey.Compute(filePath);
+        return ImageKey.ForPath(filePath, FindCacheRoot(filePath));
+    }
+
+    /// <summary>The nearest ancestor directory that is one of the app's cache directories, or null.</summary>
+    private static string? FindCacheRoot(string filePath)
+    {
+        try
+        {
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+            while (!string.IsNullOrEmpty(directory))
+            {
+                var name = Path.GetFileName(directory);
+                foreach (var candidate in GeneratedKeyDirectories)
+                {
+                    if (string.Equals(name, candidate, StringComparison.OrdinalIgnoreCase))
+                        return directory;
+                }
+
+                directory = Path.GetDirectoryName(directory);
+            }
+        }
+        catch
+        {
+            // A malformed path cannot be proven to be a cache file.
+        }
+
+        return null;
     }
 }

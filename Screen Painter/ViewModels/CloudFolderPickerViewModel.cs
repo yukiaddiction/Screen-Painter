@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Input;
 using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
+using Screen_Painter.Services;
 using Screen_Painter.Services.Security;
 using Screen_Painter.Services.Storage;
 
@@ -13,7 +14,7 @@ namespace Screen_Painter.ViewModels;
 
 public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 {
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly ISecureStorageService _secureStorage;
     private readonly ICloudAccountService _cloudAccountService;
     private readonly WebDavStorageProvider _webDavTester;
@@ -58,14 +59,14 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
     public ICommand TestConnectionCommand { get; }
 
     public CloudFolderPickerViewModel(
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         ISecureStorageService secureStorage,
         ICloudAccountService cloudAccountService)
     {
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _secureStorage = secureStorage;
         _cloudAccountService = cloudAccountService;
-        _webDavTester = storageProviders.OfType<WebDavStorageProvider>().First()
+        _webDavTester = providerResolver.ResolveWebDav() as WebDavStorageProvider
             ?? throw new InvalidOperationException("WebDavStorageProvider not registered in DI");
         Title = "Browse Cloud Directory";
 
@@ -119,11 +120,9 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 
     public async Task RunDiagnosticsAsync()
     {
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
-            var user = await _secureStorage.DecryptAndGetAsync(_pendingFolderSource.EncryptedUsername) ?? string.Empty;
-            var pass = await _secureStorage.DecryptAndGetAsync(_pendingFolderSource.EncryptedPasswordOrToken) ?? string.Empty;
+            var (user, pass) = await _secureStorage.DecryptCredentialsAsync(_pendingFolderSource);
 
             var result = await _webDavTester.TestWebDavConnectionAsync(CurrentUrl, user, pass);
 
@@ -138,16 +137,11 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
                 string details = string.Join("\n• ", result.Details);
                 await ShellHelper.DisplayAlert("WebDAV Diagnostics Failed", $"{result.Message}\n\nDetails:\n• {details}", "OK");
             }
-        }
-        catch (Exception ex)
+        }, ex =>
         {
             StatusMessage = $"Diagnostics Error: {ex.Message}";
-            await ShellHelper.DisplayAlert("WebDAV Error", ex.Message, "OK");
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return ShellHelper.DisplayAlert("WebDAV Error", ex.Message, "OK");
+        });
     }
 
     /// <summary>Reloads the current directory for the pull-to-refresh gesture.</summary>
@@ -173,12 +167,11 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 
     public async Task LoadFoldersAsync(string path)
     {
-        IsBusy = true;
-        StatusMessage = "Querying remote WebDAV server...";
-        try
+        await RunBusyAsync(async () =>
         {
+            StatusMessage = "Querying remote WebDAV server...";
             Subfolders.Clear();
-            var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == _pendingFolderSource.Type);
+            var provider = _providerResolver.Resolve(_pendingFolderSource.Type);
             if (provider != null)
             {
                 var list = await provider.ListSubfoldersAsync(_pendingFolderSource, path);
@@ -196,8 +189,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
                 else
                 {
                     // Run quick diagnostic to inform user why 0 folders were returned
-                    var user = await _secureStorage.DecryptAndGetAsync(_pendingFolderSource.EncryptedUsername) ?? string.Empty;
-                    var pass = await _secureStorage.DecryptAndGetAsync(_pendingFolderSource.EncryptedPasswordOrToken) ?? string.Empty;
+                    var (user, pass) = await _secureStorage.DecryptCredentialsAsync(_pendingFolderSource);
                     var diag = await _webDavTester.TestWebDavConnectionAsync(path, user, pass);
 
                     if (diag.Success)
@@ -210,15 +202,11 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
                     }
                 }
             }
-        }
-        catch (Exception ex)
+        }, ex =>
         {
             StatusMessage = $"Folder Scan Exception: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return Task.CompletedTask;
+        });
     }
 
     private async Task OpenSubfolderAsync(string? path)

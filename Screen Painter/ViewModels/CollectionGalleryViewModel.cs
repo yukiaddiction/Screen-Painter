@@ -64,7 +64,7 @@ public class GalleryImageItem : INotifyPropertyChanged
 public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 {
     private readonly ICollectionScheduler _scheduler;
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly IThumbnailService _thumbnailService;
     private readonly IFramingOverrideService _framingOverrides;
     private readonly IGalleryManifestStore _manifestStore;
@@ -125,13 +125,13 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     public CollectionGalleryViewModel(
         ICollectionScheduler scheduler,
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         IThumbnailService thumbnailService,
         IFramingOverrideService framingOverrides,
         IGalleryManifestStore manifestStore)
     {
         _scheduler = scheduler;
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _thumbnailService = thumbnailService;
         _framingOverrides = framingOverrides;
         _manifestStore = manifestStore;
@@ -167,10 +167,9 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     private async Task InitializeAsync()
     {
         var version = Interlocked.Increment(ref _initVersion);
-        IsBusy = true;
-        EmptyText = "Scanning folders…";
-        try
+        await RunBusyAsync(async () =>
         {
+            EmptyText = "Scanning folders…";
             _sessionCts?.Cancel();
             _sessionCts?.Dispose();
             _sessionCts = new CancellationTokenSource();
@@ -190,7 +189,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 return;
             _prunedThisSession = false;
 
-            _enumerator = new PagedImageEnumerator(_collection, _storageProviders);
+            _enumerator = new PagedImageEnumerator(_collection, _providerResolver);
 
             Images.Clear();
             var manifest = await _manifestStore.LoadAsync(_collectionId);
@@ -230,16 +229,13 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 RequestThumbnailsForWindow(0, EstimateVisibleCount());
                 await MaybePruneOverridesAsync();
             }
-        }
-        catch (Exception ex)
+        }, ex =>
         {
             System.Diagnostics.Debug.WriteLine($"[Gallery Init Error]: {ex.Message}");
-        }
-        finally
-        {
-            IsBusy = false;
-            EmptyText = "No pictures found. Add local or cloud folders to this collection first.";
-        }
+            return Task.CompletedTask;
+        });
+
+        EmptyText = "No pictures found. Add local or cloud folders to this collection first.";
     }
 
     private void BuildPreviousModifiedMap(GalleryManifest manifest)
@@ -363,7 +359,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
             _prunedThisSession = false;
             _overrideKeys = await _framingOverrides.GetOverrideKeysAsync(_collectionId);
 
-            _enumerator = new PagedImageEnumerator(_collection, _storageProviders);
+            _enumerator = new PagedImageEnumerator(_collection, _providerResolver);
             Images.Clear();
             HasMore = _enumerator.HasMore;
             UpdateStatusText();
@@ -565,14 +561,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         if (item == null || string.IsNullOrEmpty(_collectionId))
             return;
 
-        var route = $"ImageEditorPage?collectionId={Uri.EscapeDataString(_collectionId)}" +
-                    $"&imageKey={Uri.EscapeDataString(item.Key)}" +
-                    $"&identifier={Uri.EscapeDataString(item.Identifier)}" +
-                    $"&folderId={Uri.EscapeDataString(item.FolderId)}";
-        if (!string.IsNullOrEmpty(item.ThumbnailPath))
-        {
-            route += $"&previewPath={Uri.EscapeDataString(item.ThumbnailPath)}";
-        }
+        var route = Routes.ImageEditor(_collectionId, item.Key, item.Identifier, item.FolderId, item.ThumbnailPath);
 
         await ShellHelper.GoToAsync(route);
     }

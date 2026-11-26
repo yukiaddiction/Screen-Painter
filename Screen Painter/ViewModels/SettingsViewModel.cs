@@ -135,7 +135,7 @@ public class SettingsViewModel : BaseViewModel
     public SettingsViewModel(
         ICloudAccountService cloudAccountService,
         ISecureStorageService secureStorage,
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         LogService logService,
         ILogger<SettingsViewModel> logger,
         IUpdateCheckService updateCheckService,
@@ -144,7 +144,7 @@ public class SettingsViewModel : BaseViewModel
     {
         _cloudAccountService = cloudAccountService;
         _secureStorage = secureStorage;
-        _webDavTester = storageProviders.OfType<WebDavStorageProvider>().First()
+        _webDavTester = providerResolver.ResolveWebDav() as WebDavStorageProvider
             ?? throw new InvalidOperationException("WebDavStorageProvider not registered in DI");
         _logService = logService;
         _logger = logger;
@@ -213,8 +213,7 @@ public class SettingsViewModel : BaseViewModel
 
     public async Task LoadAccountsAsync()
     {
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
             CloudAccounts.Clear();
             var list = await _cloudAccountService.GetAllAccountsAsync();
@@ -222,22 +221,16 @@ public class SettingsViewModel : BaseViewModel
             {
                 CloudAccounts.Add(acc);
             }
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     private async Task TestWebDavAccountAsync(CloudAccount? account)
     {
         if (account == null) return;
 
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
-            var user = await _secureStorage.DecryptAndGetAsync(account.EncryptedUsername) ?? string.Empty;
-            var pass = await _secureStorage.DecryptAndGetAsync(account.EncryptedPasswordOrToken) ?? string.Empty;
+            var (user, pass) = await _secureStorage.DecryptCredentialsAsync(account);
 
             var result = await _webDavTester.TestWebDavConnectionAsync(account.ServerUrl, user, pass);
 
@@ -253,15 +246,7 @@ public class SettingsViewModel : BaseViewModel
                 string details = string.Join("\n• ", result.Details);
                 await ShellHelper.DisplayAlert("WebDAV Diagnostic Failed", $"{result.Message}\n\nDiagnostic Details:\n• {details}", "OK");
             }
-        }
-        catch (Exception ex)
-        {
-            await ShellHelper.DisplayAlert("WebDAV Diagnostic Error", ex.Message, "OK");
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        }, ex => ShellHelper.DisplayAlert("WebDAV Diagnostic Error", ex.Message, "OK"));
     }
 
     /// <summary>
@@ -503,10 +488,9 @@ public class SettingsViewModel : BaseViewModel
 
     private async Task CheckForUpdatesAsync()
     {
-        IsBusy = true;
-        UpdateStatusText = "Checking…";
-        try
+        await RunBusyAsync(async () =>
         {
+            UpdateStatusText = "Checking…";
             var result = await _updateCheckService.CheckForUpdateAsync(bypassCooldown: true);
 
             if (!string.IsNullOrEmpty(result.ErrorMessage))
@@ -532,15 +516,11 @@ public class SettingsViewModel : BaseViewModel
                 UpdateStatusText = "You're up to date!";
                 await ShellHelper.DisplayAlert("Up to Date", "You are running the latest version.", "OK");
             }
-        }
-        catch (Exception)
+        }, _ =>
         {
             UpdateStatusText = "Update check failed.";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            return Task.CompletedTask;
+        });
     }
 
     private static async Task OpenGitHubAsync()

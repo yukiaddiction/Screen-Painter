@@ -5,7 +5,7 @@ using Screen_Painter.ViewModels;
 
 namespace Screen_Painter.Views;
 
-public partial class CollectionDetailPage : ContentPage
+public partial class CollectionDetailPage : BaseContentPage
 {
     private readonly CollectionDetailViewModel _viewModel;
 
@@ -85,15 +85,5 @@ public partial class CollectionDetailPage : ContentPage
             _viewModel.PickLocalFolderCommand.Execute(null);
     }
 
-    private async void OnBackClicked(object sender, EventArgs e)
-    {
-        try
-        {
-            await ShellHelper.GoToAsync("..");
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Back Error]: {ex}");
-        }
-    }
+    private async void OnBackClicked(object sender, EventArgs e) => await GoBackAsync("CollectionDetail");
 }

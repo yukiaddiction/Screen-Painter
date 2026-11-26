@@ -11,26 +11,19 @@
         <!-- Top Bar: Refresh + Open File -->
         <HorizontalStackLayout Grid.Row="0" Padding="16,12,16,4" Spacing="10"
                                BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}">
-            <Button Text="↻ Refresh" Command="{Binding RefreshCommand}"
-                    BackgroundColor="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}"
-                    TextColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}"
-                    CornerRadius="8" HeightRequest="{StaticResource SmallButtonHeight}" Padding="14,0" FontSize="13" />
-            <Button Text="📂 Open File" Command="{Binding OpenFileCommand}"
-                    BackgroundColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkBorder}}"
-                    TextColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}"
-                    CornerRadius="8" HeightRequest="{StaticResource SmallButtonHeight}" Padding="14,0" FontSize="13" />
-            <Button Text="📋 Copy" Command="{Binding CopyCommand}"
-                    BackgroundColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkBorder}}"
-                    TextColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPrimaryText}}"
-                    CornerRadius="8" HeightRequest="{StaticResource SmallButtonHeight}" Padding="14,0" FontSize="13" />
+            <Button Text="↻ Refresh" Command="{Binding RefreshCommand}" Style="{StaticResource PrimaryButton}"
+                    CornerRadius="8" Padding="14,0" FontSize="13" />
+            <Button Text="📂 Open File" Command="{Binding OpenFileCommand}" Style="{StaticResource SecondaryButton}"
+                    CornerRadius="8" Padding="14,0" FontSize="13" />
+            <Button Text="📋 Copy" Command="{Binding CopyCommand}" Style="{StaticResource SecondaryButton}"
+                    CornerRadius="8" Padding="14,0" FontSize="13" />
         </HorizontalStackLayout>
 
         <!-- Older Lines: one page at a time instead of loading the whole log up front -->
         <Button Grid.Row="1" Text="{Binding OlderLinesLabel}" Command="{Binding LoadOlderCommand}"
+                Style="{StaticResource SecondaryButton}"
                 IsVisible="{Binding ShouldShowOlder}"
-                Margin="16,6,16,8" HeightRequest="{StaticResource SmallButtonHeight}" FontSize="12" CornerRadius="6"
-                BackgroundColor="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}"
-                TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
+                Margin="16,6,16,8" HeightRequest="{StaticResource SmallButtonHeight}" FontSize="12" CornerRadius="6" />
 
         <!--
           Virtualised log lines. The whole log used to sit in one Label inside a ScrollView, so
@@ -40,16 +33,15 @@
                         Margin="16,0,16,16"
                         BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}">
             <CollectionView.EmptyView>
-                <Label Text="No logs recorded yet." FontSize="12" Padding="14"
+                <Label Text="No logs recorded yet." Style="{StaticResource BodySmallLabel}" FontSize="12" Padding="14"
                        HorizontalTextAlignment="Center"
-                       HorizontalOptions="Center" VerticalOptions="Center"
-                       TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+                       HorizontalOptions="Center" VerticalOptions="Center" />
             </CollectionView.EmptyView>
 
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
-                    <Label Text="{Binding .}" FontFamily="OpenSansRegular" FontSize="11"
-                           TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}"
+                    <Label Text="{Binding .}" Style="{StaticResource MaterialValue}"
+                           FontFamily="OpenSansRegular" FontSize="11"
                            Padding="12,3" LineBreakMode="WordWrap" />
                 </DataTemplate>
             </CollectionView.ItemTemplate>

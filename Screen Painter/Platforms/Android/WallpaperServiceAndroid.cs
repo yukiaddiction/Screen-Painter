@@ -264,71 +264,24 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     {
         try
         {
-            var options = new BitmapFactory.Options { InJustDecodeBounds = true };
-            using (var stream = OpenStream(context, imagePath))
-            {
-                if (stream == null) return null;
-                BitmapFactory.DecodeStream(stream, null, options);
-            }
+            // EXIF orientation is applied after decoding, so the sampling budget is chosen for the
+            // size the bitmap will actually have: a portrait photo stored as landscape pixels swaps
+            // its sides when it is rotated upright.
+            var (orientedWidth, orientedHeight, orientation, opened) =
+                AndroidBitmapLoader.ReadOrientedSize(context, imagePath,
+                    ex => _logger.LogDebug(ex, "Could not open the wallpaper image stream"));
+            if (!opened)
+                return null;
 
-            // EXIF orientation is applied after decoding, so the sampling budget must be chosen for
-            // the size the bitmap will actually have: a portrait photo stored as landscape pixels
-            // swaps its sides when it is rotated upright.
-            int orientation;
-            using (var stream = OpenStream(context, imagePath))
-            {
-                orientation = ImageOrientation.Read(stream);
-            }
-
-            var (orientedWidth, orientedHeight) =
-                ImageOrientation.RotateSize(options.OutWidth, options.OutHeight, orientation);
-
-            options.InSampleSize = CalculateInSampleSize(orientedWidth, orientedHeight, reqWidth, reqHeight);
-            options.InJustDecodeBounds = false;
-            options.InPreferredConfig = Bitmap.Config.Argb8888;
-            options.InScaled = false;
-#pragma warning disable CA1422
-            options.InDither = false;
-#pragma warning restore CA1422
-
-            using (var stream = OpenStream(context, imagePath))
-            {
-                if (stream == null) return null;
-                var decoded = BitmapFactory.DecodeStream(stream, null, options);
-                return decoded == null ? null : ImageOrientation.Apply(decoded, orientation);
-            }
+            int sampleSize = CalculateInSampleSize(orientedWidth, orientedHeight, reqWidth, reqHeight);
+            return AndroidBitmapLoader.DecodeSampled(context, imagePath, sampleSize, orientation,
+                ex => _logger.LogDebug(ex, "Could not open the wallpaper image stream"));
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not decode the wallpaper image");
             return null;
         }
-    }
-
-    private Stream? OpenStream(Context context, string imagePath)
-    {
-        try
-        {
-            if (imagePath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
-            {
-                var uri = global::Android.Net.Uri.Parse(imagePath);
-                if (uri != null)
-                {
-                    return context.ContentResolver?.OpenInputStream(uri);
-                }
-            }
-
-            if (File.Exists(imagePath))
-            {
-                return File.OpenRead(imagePath);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Could not open the wallpaper image stream");
-        }
-
-        return null;
     }
 
     private static Bitmap ApplyDeviceFullScreenFraming(Bitmap source, ImageFramingConfig config, int targetWidth, int targetHeight)

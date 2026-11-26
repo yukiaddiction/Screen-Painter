@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+<views:BaseContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:vm="clr-namespace:Screen_Painter.ViewModels"
              xmlns:models="clr-namespace:Screen_Painter.Models"
+             xmlns:views="clr-namespace:Screen_Painter.Views"
              x:Class="Screen_Painter.Views.CollectionDetailPage"
              x:DataType="vm:CollectionDetailViewModel"
              Title="Configure"
@@ -113,98 +114,27 @@
                             <Label Text="Active Days (Unchecked = Everyday Fallback)" Style="{StaticResource MaterialFieldLabel}" />
 
                             <!-- Weekday filter chips: 48dp targets instead of 20dp checkboxes -->
-                            <Grid ColumnDefinitions="*,*,*,*,*,*,*" ColumnSpacing="{StaticResource MinimalSpacing}">
-                                <Border Grid.Column="0" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Sunday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsSundaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="S" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="1" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Monday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsMondaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="M" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="2" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Tuesday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsTuesdaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="T" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="3" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Wednesday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsWednesdaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="W" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="4" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Thursday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsThursdaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="T" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="5" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Friday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsFridaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="F" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-
-                                <Border Grid.Column="6" Style="{StaticResource DayChip}" HorizontalOptions="Center">
-                                    <Border.GestureRecognizers>
-                                        <TapGestureRecognizer Command="{Binding ToggleDayCommand}" CommandParameter="Saturday" />
-                                    </Border.GestureRecognizers>
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsSaturdaySelected}" Value="True">
-                                            <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="S" Style="{StaticResource DayChipLabel}" />
-                                </Border>
-                            </Grid>
+                            <FlexLayout BindableLayout.ItemsSource="{Binding Days}"
+                                        Direction="Row" JustifyContent="SpaceBetween" AlignItems="Center">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:WeekdayChip">
+                                        <Border Style="{StaticResource DayChip}" HorizontalOptions="Center"
+                                                WidthRequest="-1"
+                                                FlexLayout.Grow="1" FlexLayout.Shrink="1" FlexLayout.Basis="0">
+                                            <Border.GestureRecognizers>
+                                                <TapGestureRecognizer Command="{Binding ToggleCommand}" />
+                                            </Border.GestureRecognizers>
+                                            <Border.Triggers>
+                                                <DataTrigger TargetType="Border" Binding="{Binding IsSelected}" Value="True">
+                                                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                                    <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
+                                                </DataTrigger>
+                                            </Border.Triggers>
+                                            <Label Text="{Binding Label}" Style="{StaticResource DayChipLabel}" />
+                                        </Border>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </FlexLayout>
 
                             <!-- Time Window -->
                             <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource SectionBottomMargin}">
@@ -331,4 +261,4 @@
             </VerticalStackLayout>
         </ScrollView>
     </Grid>
-</ContentPage>
+</views:BaseContentPage>

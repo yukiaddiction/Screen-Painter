@@ -56,7 +56,7 @@ public class AlarmReceiver : BroadcastReceiver
                 int failures = RecordStartFailure();
                 if (failures >= MaxConsecutiveStartFailures)
                 {
-                    GetLogger().LogError(
+                    AndroidLog.For<AlarmReceiver>().LogError(
                         "Background watchdog stopped after {Count} consecutive start failures — asking the user to open the app",
                         failures);
                     NotifyWatchdogPaused(context);
@@ -66,14 +66,14 @@ public class AlarmReceiver : BroadcastReceiver
                 // Back off rather than hammering a restriction that will not lift within five
                 // minutes; the delay doubles per failure, up to an hour.
                 long delay = RetryDelayFor(failures);
-                GetLogger().LogInformation(
+                AndroidLog.For<AlarmReceiver>().LogInformation(
                     "Background watchdog will retry in {Minutes} min (failure {Failure} of {Max})",
                     delay / 60000, failures, MaxConsecutiveStartFailures);
                 Schedule(context, delay);
             }
             catch (Exception ex)
             {
-                GetLogger().LogError(ex, "AlarmReceiver error");
+                AndroidLog.For<AlarmReceiver>().LogError(ex, "AlarmReceiver error");
             }
             finally
             {
@@ -94,24 +94,19 @@ public class AlarmReceiver : BroadcastReceiver
     /// </summary>
     private static bool TryStartForegroundService(Context context)
     {
-        var serviceIntent = new Intent(context, typeof(WallpaperForegroundService));
         try
         {
-            if (OperatingSystem.IsAndroidVersionAtLeast(26))
-                context.StartForegroundService(serviceIntent);
-            else
-                context.StartService(serviceIntent);
-
+            ServiceStarter.Start(context);
             return true;
         }
         catch (Exception ex) when (IsBackgroundStartDenied(ex))
         {
-            GetLogger().LogWarning(ex, "Watchdog cannot start the foreground service — background start not allowed");
+            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "Watchdog cannot start the foreground service — background start not allowed");
             return false;
         }
         catch (Exception ex)
         {
-            GetLogger().LogError(ex, "Watchdog could not start the foreground service");
+            AndroidLog.For<AlarmReceiver>().LogError(ex, "Watchdog could not start the foreground service");
             return false;
         }
     }
@@ -141,7 +136,7 @@ public class AlarmReceiver : BroadcastReceiver
         catch (Exception ex)
         {
             // Best effort: an unreadable preference only means the counter restarts at zero.
-            GetLogger().LogDebug(ex, "Could not read the watchdog failure counter");
+            AndroidLog.For<AlarmReceiver>().LogDebug(ex, "Could not read the watchdog failure counter");
             return 0;
         }
     }
@@ -156,7 +151,7 @@ public class AlarmReceiver : BroadcastReceiver
         catch (Exception ex)
         {
             // Storage unavailable: the in-memory count for this run still bounds the loop.
-            GetLogger().LogDebug(ex, "Could not persist the watchdog failure counter");
+            AndroidLog.For<AlarmReceiver>().LogDebug(ex, "Could not persist the watchdog failure counter");
         }
 
         return next;
@@ -171,7 +166,7 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            GetLogger().LogDebug(ex, "Could not reset the watchdog failure counter");
+            AndroidLog.For<AlarmReceiver>().LogDebug(ex, "Could not reset the watchdog failure counter");
         }
     }
 
@@ -216,7 +211,7 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            GetLogger().LogWarning(ex, "Could not post the watchdog notification");
+            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "Could not post the watchdog notification");
         }
     }
 
@@ -233,7 +228,7 @@ public class AlarmReceiver : BroadcastReceiver
         catch (Exception ex)
         {
             // Fail-safe: error checking, assume yes — but leave a trace of why.
-            GetLogger().LogWarning(ex, "Could not check for enabled collections — assuming enabled");
+            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "Could not check for enabled collections — assuming enabled");
             return true;
         }
     }
@@ -245,14 +240,7 @@ public class AlarmReceiver : BroadcastReceiver
         var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
         if (alarmManager == null) return;
 
-        var intent = new Intent(context, typeof(AlarmReceiver));
-
-        var flags = PendingIntentFlags.UpdateCurrent;
-        if (OperatingSystem.IsAndroidVersionAtLeast(23))
-        {
-            flags |= PendingIntentFlags.Immutable;
-        }
-        var pending = PendingIntent.GetBroadcast(context, 0, intent, flags);
+        var pending = BuildAlarmIntent(context);
         if (pending == null) return;
 
         long triggerTime = SystemClock.ElapsedRealtime() + intervalMs;
@@ -279,7 +267,7 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            GetLogger().LogWarning(ex, "AlarmReceiver failed to schedule watchdog alarm");
+            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "AlarmReceiver failed to schedule watchdog alarm");
         }
     }
 
@@ -288,6 +276,19 @@ public class AlarmReceiver : BroadcastReceiver
         var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
         if (alarmManager == null) return;
 
+        var pending = BuildAlarmIntent(context);
+        if (pending != null)
+        {
+            alarmManager.Cancel(pending);
+        }
+    }
+
+    /// <summary>
+    /// The watchdog alarm's PendingIntent. Schedule and Cancel must agree on the request code,
+    /// intent and mutability flags or Cancel targets a different PendingIntent than Schedule armed.
+    /// </summary>
+    private static PendingIntent? BuildAlarmIntent(Context context)
+    {
         var intent = new Intent(context, typeof(AlarmReceiver));
 
         var flags = PendingIntentFlags.UpdateCurrent;
@@ -295,17 +296,8 @@ public class AlarmReceiver : BroadcastReceiver
         {
             flags |= PendingIntentFlags.Immutable;
         }
-        var pending = PendingIntent.GetBroadcast(context, 0, intent, flags);
-        if (pending != null)
-        {
-            alarmManager.Cancel(pending);
-        }
-    }
 
-    private static ILogger GetLogger()
-    {
-        var factory = ServiceAccessor.GetService<ILoggerFactory>();
-        return factory != null ? factory.CreateLogger("ScreenPainter.Platform") : NullLogger.Instance;
+        return PendingIntent.GetBroadcast(context, 0, intent, flags);
     }
 }
 #endif

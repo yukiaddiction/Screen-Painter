@@ -21,7 +21,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
     private readonly IFramingOverrideService _framingOverrides;
     private readonly IThumbnailService _thumbnailService;
     private readonly ICacheManager _cacheManager;
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private string _collectionId = string.Empty;
     private string _targetImageKey = string.Empty;
     private string _identifier = string.Empty;
@@ -323,13 +323,13 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         IFramingOverrideService framingOverrides,
         IThumbnailService thumbnailService,
         ICacheManager cacheManager,
-        IEnumerable<IStorageProvider> storageProviders)
+        IStorageProviderResolver providerResolver)
     {
         _scheduler = scheduler;
         _framingOverrides = framingOverrides;
         _thumbnailService = thumbnailService;
         _cacheManager = cacheManager;
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         Title = "Non-Destructive Image Framing Editor";
 
         double screenW = AppConstants.FallbackDisplayWidth;
@@ -533,7 +533,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
                 return;
             }
 
-            var localProvider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
+            var localProvider = _providerResolver.ResolveLocal();
             if (localProvider == null)
                 return;
 

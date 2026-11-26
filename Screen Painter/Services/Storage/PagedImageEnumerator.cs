@@ -62,7 +62,7 @@ public class GalleryManifest
 public class PagedImageEnumerator
 {
     private readonly WallpaperCollection _collection;
-    private readonly IEnumerable<IStorageProvider> _providers;
+    private readonly IStorageProviderResolver _providerResolver;
 
     private readonly Queue<FolderSource> _pendingFolders = new();
     private readonly Queue<PendingDirectory> _pendingDirs = new();
@@ -70,10 +70,10 @@ public class PagedImageEnumerator
     private readonly HashSet<string> _seenIdentifiers = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _visitedDirs = new(StringComparer.OrdinalIgnoreCase);
 
-    public PagedImageEnumerator(WallpaperCollection collection, IEnumerable<IStorageProvider> providers)
+    public PagedImageEnumerator(WallpaperCollection collection, IStorageProviderResolver providerResolver)
     {
         _collection = collection;
-        _providers = providers;
+        _providerResolver = providerResolver;
 
         foreach (var folder in collection.Folders?.Where(f => f.IsActive) ?? Enumerable.Empty<FolderSource>())
         {
@@ -189,7 +189,7 @@ public class PagedImageEnumerator
             return;
         }
 
-        var provider = _providers.FirstOrDefault(p => p.SupportedType == folder.Type);
+        var provider = _providerResolver.Resolve(folder.Type);
         if (provider == null)
         {
             HasListingFailures = true;
@@ -263,7 +263,7 @@ public class PagedImageEnumerator
             return;
         }
 
-        var webDavProvider = _providers.OfType<WebDavStorageProvider>().FirstOrDefault();
+        var webDavProvider = _providerResolver.ResolveWebDav() as WebDavStorageProvider;
         if (webDavProvider == null)
         {
             HasListingFailures = true;

@@ -52,8 +52,7 @@ public class LogViewerViewModel : BaseViewModel
     /// <summary>Loads the newest page. Called when the page appears and by the refresh command.</summary>
     public async Task LoadTailAsync()
     {
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
             // Refresh keeps the window the user has already paged open, so a refresh does not undo
             // the paging; the first load still starts at one page.
@@ -65,11 +64,7 @@ public class LogViewerViewModel : BaseViewModel
                 Lines.Add(line);
 
             ShouldShowOlder = hasOlder;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     private async Task LoadOlderAsync()
@@ -77,8 +72,7 @@ public class LogViewerViewModel : BaseViewModel
         if (IsBusy)
             return;
 
-        IsBusy = true;
-        try
+        await RunBusyAsync(async () =>
         {
             var (older, hasOlder) = await ReadPageAsync(PageSize, Lines.Count);
 
@@ -87,11 +81,7 @@ public class LogViewerViewModel : BaseViewModel
                 Lines.Insert(0, older[i]);
 
             ShouldShowOlder = hasOlder;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+        });
     }
 
     private async Task RefreshAsync()

@@ -9,10 +9,10 @@ namespace Screen_Painter.Services.Imaging;
 public static class AutoFramingGate
 {
     /// <summary>Fallback size tolerance when no options are supplied.</summary>
-    public const double DefaultSizeToleranceRatio = 0.20;
+    public const double DefaultSizeToleranceRatio = AutoFramingOptions.DefaultSizeToleranceRatio;
 
     /// <summary>Fallback shape tolerance when no options are supplied.</summary>
-    public const double DefaultShapeToleranceRatio = 0.03;
+    public const double DefaultShapeToleranceRatio = AutoFramingOptions.DefaultShapeToleranceRatio;
 
     /// <summary>
     /// True when the source does not already suit the wallpaper surface and has to be decided by

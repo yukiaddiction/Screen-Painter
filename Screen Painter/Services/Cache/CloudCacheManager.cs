@@ -15,7 +15,7 @@ namespace Screen_Painter.Services.Cache;
 
 public class CloudCacheManager : ICacheManager
 {
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly ILogger<CloudCacheManager> _logger;
     private readonly IAutoFramingService? _autoFraming;
     private readonly IRecentImageHistory _recentHistory;
@@ -39,12 +39,12 @@ public class CloudCacheManager : ICacheManager
     private const int MaxCandidateAttempts = 5;
 
     public CloudCacheManager(
-        IEnumerable<IStorageProvider> storageProviders,
+        IStorageProviderResolver providerResolver,
         ILogger<CloudCacheManager> logger,
         IRecentImageHistory recentHistory,
         IAutoFramingService? autoFraming = null)
     {
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _logger = logger;
         _recentHistory = recentHistory;
         _autoFraming = autoFraming;
@@ -134,7 +134,7 @@ public class CloudCacheManager : ICacheManager
             var localFolder = collection.Folders?.FirstOrDefault(f => f.IsActive && f.Type == StorageType.Local);
             if (localFolder != null)
             {
-                var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == StorageType.Local);
+                var provider = _providerResolver.ResolveLocal();
                 if (provider != null)
                 {
                     var files = await provider.ListImageIdentifiersAsync(localFolder);
@@ -246,7 +246,7 @@ public class CloudCacheManager : ICacheManager
         var folderImages = new Dictionary<FolderSource, List<string>>();
         foreach (var folder in cloudFolders)
         {
-            var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
+            var provider = _providerResolver.Resolve(folder.Type);
             if (provider == null)
             {
                 _logger.LogWarning("No storage provider registered for {Type} — folder {Name} skipped during cache refill",
@@ -294,7 +294,7 @@ public class CloudCacheManager : ICacheManager
         {
             var folder = allCloudFoldersWithImages[Random.Shared.Next(allCloudFoldersWithImages.Count)];
             var identifiers = folderImages[folder];
-            var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
+            var provider = _providerResolver.Resolve(folder.Type);
 
             if (provider == null || !identifiers.Any())
             {

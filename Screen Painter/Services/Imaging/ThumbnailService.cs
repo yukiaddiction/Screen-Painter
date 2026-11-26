@@ -25,7 +25,7 @@ public interface IThumbnailService
 
 public class ThumbnailService : IThumbnailService
 {
-    private readonly IEnumerable<IStorageProvider> _storageProviders;
+    private readonly IStorageProviderResolver _providerResolver;
     private readonly ILogger<ThumbnailService> _logger;
     private readonly SemaphoreSlim _jobLimiter;
     private readonly Dictionary<string, DateTime> _lastSizeChecks = new(StringComparer.OrdinalIgnoreCase);
@@ -42,9 +42,9 @@ public class ThumbnailService : IThumbnailService
     private const string ThumbsDirName = "thumbs";
     private const string PreviewsDirName = "previews";
 
-    public ThumbnailService(IEnumerable<IStorageProvider> storageProviders, ILogger<ThumbnailService> logger)
+    public ThumbnailService(IStorageProviderResolver providerResolver, ILogger<ThumbnailService> logger)
     {
-        _storageProviders = storageProviders;
+        _providerResolver = providerResolver;
         _logger = logger;
         var maxJobs = Math.Max(1, AppConstants.GalleryMaxParallelThumbnailJobs);
         _jobLimiter = new SemaphoreSlim(maxJobs, maxJobs);
@@ -248,7 +248,7 @@ public class ThumbnailService : IThumbnailService
                 return destPath;
             }
 
-            var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
+            var provider = _providerResolver.Resolve(folder.Type);
             if (provider == null)
                 return null;
 

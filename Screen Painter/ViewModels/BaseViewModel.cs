@@ -51,6 +51,42 @@ public abstract class BaseViewModel : INotifyPropertyChanged
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
+
+    protected async Task RunBusyAsync(Func<Task> operation)
+    {
+        IsBusy = true;
+        try
+        {
+            await operation();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Runs one user-initiated operation with the busy flag raised. Every view model repeated the
+    /// same <c>IsBusy = true; try … catch … finally IsBusy = false</c> block, and a missing finally
+    /// left the screen permanently busy. The error policy stays at the call site because each
+    /// operation reports differently (dialog, status line, debug log).
+    /// </summary>
+    protected async Task RunBusyAsync(Func<Task> operation, Func<Exception, Task> onError)
+    {
+        IsBusy = true;
+        try
+        {
+            await operation();
+        }
+        catch (Exception ex)
+        {
+            await onError(ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 }
 
 /// <summary>

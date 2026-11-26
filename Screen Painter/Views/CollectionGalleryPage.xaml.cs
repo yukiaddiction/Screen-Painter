@@ -4,7 +4,7 @@ using Screen_Painter.ViewModels;
 
 namespace Screen_Painter.Views;
 
-public partial class CollectionGalleryPage : ContentPage
+public partial class CollectionGalleryPage : BaseContentPage
 {
     private readonly CollectionGalleryViewModel _viewModel;
 
@@ -52,17 +52,7 @@ public partial class CollectionGalleryPage : ContentPage
         _viewModel.OnScrolled(e.FirstVisibleItemIndex, e.LastVisibleItemIndex);
     }
 
-    private async void OnBackClicked(object sender, EventArgs e)
-    {
-        try
-        {
-            await ShellHelper.GoToAsync("..");
-        }
-        catch (System.Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[Gallery Back Error]: {ex}");
-        }
-    }
+    private async void OnBackClicked(object sender, EventArgs e) => await GoBackAsync("Gallery");
 
     private async void OnImageSelected(object sender, SelectionChangedEventArgs e)
     {

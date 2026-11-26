@@ -182,7 +182,9 @@ public class RecentImageHistoryTests : IDisposable
     {
         var store = CreateStore();
         var remoteId = "/photos/holiday/pic 1.jpg";
-        var cachedPath = Path.Combine(_dir, $"{ImageKey.Compute(remoteId)}.jpg");
+        var cacheDir = Path.Combine(_dir, "collection_cache", "c1");
+        Directory.CreateDirectory(cacheDir);
+        var cachedPath = Path.Combine(cacheDir, $"{ImageKey.Compute(remoteId)}.jpg");
 
         await store.RecordAppliedAsync("c1", cachedPath);
 
