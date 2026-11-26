@@ -1,7 +1,6 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
-using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
@@ -18,9 +17,24 @@ public interface IGalleryManifestStore
 
 public class GalleryManifestStore : IGalleryManifestStore
 {
+    /// <summary>
+    /// A manifest is a cache: losing one costs a rescan, never user data. So an unreadable or
+    /// corrupt file simply means "no manifest" (the next save replaces it) and a transient read
+    /// failure does not latch saves shut. Compact on purpose — the gallery reads it, not a person.
+    /// </summary>
+    private static readonly JsonDocumentStoreOptions ManifestOptions = new()
+    {
+        QuarantineOnCorruptJson = false,
+        BlockSaveAfterFailedLoad = false,
+        Indented = false,
+    };
+
     private readonly ILogger<GalleryManifestStore> _logger;
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    // One store per manifest file, so two saves of the same collection share one write gate. Kept
+    // for the lifetime of this object: dropping the cached store on Delete would let a save still in
+    // flight race a newly created gate on the same file.
+    private readonly ConcurrentDictionary<string, JsonDocumentStore<GalleryManifest>> _stores = new(StringComparer.Ordinal);
 
     public GalleryManifestStore(ILogger<GalleryManifestStore> logger)
     {
@@ -34,16 +48,15 @@ public class GalleryManifestStore : IGalleryManifestStore
         return Path.Combine(dir, $"{collectionId}.json");
     }
 
+    private JsonDocumentStore<GalleryManifest> GetStore(string collectionId)
+        => _stores.GetOrAdd(collectionId, id => new JsonDocumentStore<GalleryManifest>(
+            GetManifestPath(id), ManifestOptions, logger: _logger));
+
     public async Task<GalleryManifest?> LoadAsync(string collectionId)
     {
         try
         {
-            var path = GetManifestPath(collectionId);
-            if (!File.Exists(path))
-                return null;
-
-            var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<GalleryManifest>(json);
+            return await GetStore(collectionId).LoadAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -59,25 +72,13 @@ public class GalleryManifestStore : IGalleryManifestStore
 
     public async Task SaveAsync(string collectionId, GalleryManifest manifest)
     {
-        await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            var path = GetManifestPath(collectionId);
-            var json = JsonSerializer.Serialize(manifest, JsonOptions);
-
-            // Atomic write: write to a temp file then replace, so a crash or power
-            // loss mid-write can never corrupt the existing manifest.
-            var tmpPath = path + ".tmp";
-            await File.WriteAllTextAsync(tmpPath, json).ConfigureAwait(false);
-            File.Move(tmpPath, path, overwrite: true);
+            await GetStore(collectionId).SaveAsync(manifest).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to save gallery manifest for {Id}", collectionId);
-        }
-        finally
-        {
-            _writeLock.Release();
         }
     }
 
