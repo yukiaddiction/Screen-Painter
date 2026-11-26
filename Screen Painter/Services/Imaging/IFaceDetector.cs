@@ -35,19 +35,4 @@ public static class FaceDetectorModel
 
     /// <summary>Bump when the bundled model asset or the detector's preprocessing changes.</summary>
     public const string Version = "blazeface-short-range-1";
-
-    /// <summary>
-    /// A detector that never finds anything. Registered on non-Android targets, where wallpaper
-    /// management is unsupported anyway, so the pipeline behaves exactly as it did before.
-    /// </summary>
-    public class Null : IFaceDetector
-    {
-        public Task<FaceDetectionResult?> DetectAsync(
-            string imagePath,
-            AutoFramingOptions options,
-            CancellationToken cancellationToken = default)
-        {
-            return Task.FromResult<FaceDetectionResult?>(null);
-        }
-    }
 }

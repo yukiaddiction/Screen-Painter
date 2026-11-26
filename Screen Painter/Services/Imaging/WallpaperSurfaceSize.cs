@@ -1,13 +1,9 @@
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// The wallpaper surface (launcher + lock screen) is always authored in the device's natural
-/// portrait orientation. Display metrics report the <i>current</i> orientation, which can be
-/// landscape while a landscape-locked app is foregrounded; using those numbers directly would
-/// produce a landscape bitmap that overflows once the user returns to a portrait screen.
-///
-/// Pure and platform-free so both the Android wallpaper service and the auto-framing math agree
-/// on the same numbers, and so the rule is unit-testable.
+/// The wallpaper surface is always authored in the device's natural portrait orientation, so a
+/// measured display size must be normalized before use. Pure, so the wallpaper service and the
+/// auto-framing math agree on the same numbers.
 /// </summary>
 public static class WallpaperSurfaceSize
 {

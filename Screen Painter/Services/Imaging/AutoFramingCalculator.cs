@@ -5,34 +5,9 @@ using Screen_Painter.Models;
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// Pure composition math: turns detected faces plus the phone's real wallpaper surface size
-/// into a completed <see cref="ImageFramingConfig"/>.
-///
-/// The output contract mirrors <c>WallpaperServiceAndroid.ApplyDeviceFullScreenFraming</c> exactly:
-/// the service computes <c>baseScale = max(targetW / imageW, targetH / imageH)</c>, multiplies by
-/// <c>config.Scale</c>, then centres the result and adds <c>OffsetX</c>/<c>OffsetY</c>. This
-/// calculator inverts that relationship, so it can return placement without touching the service.
-///
-/// <para>
-/// The crop is <b>pan-only</b>. The plain fill scale — the smallest scale that still covers the
-/// surface — is both the floor and the ceiling, so the picture is never enlarged into a tighter
-/// crop and never reduced into a letterbox. What is left is placement: the frame slides over the
-/// picture to follow the subject, and every pixel the photographer shot stays in the result.
-/// A tighter crop is not available as a solution to any framing problem, which is the point —
-/// it is lossy, and it was being spent on pictures that did not need it.
-/// </para>
-///
-/// <para>
-/// The subject is a <em>band</em>: the union of every detected face that counts as a subject,
-/// extended below the tallest face to cover the head-and-torso read. Framing from a group rather
-/// than from one face is what keeps a picture with two characters from being cropped onto one of
-/// them.
-/// </para>
-///
-/// <para>
-/// Contains no MAUI, Android or I/O dependency, so it is compile-linked into the unit test
-/// assembly and exercised directly (see <c>ArchitectureTests.ExtractedLogic_HasNoMauiOrAndroidDependencies</c>).
-/// </para>
+/// Pure composition math: turns detected faces plus the phone's real wallpaper surface size into a
+/// completed <see cref="ImageFramingConfig"/>. The crop is pan-only, so every pixel the photographer
+/// shot stays in the result.
 /// </summary>
 public static class AutoFramingCalculator
 {
@@ -55,14 +30,8 @@ public static class AutoFramingCalculator
 
     /// <summary>
     /// Computes the auto-framed configuration, or <c>null</c> when the caller should keep the
-    /// incoming configuration untouched (bad geometry, or no usable face).
-    ///
-    /// <para>
-    /// Only <see cref="ImageFramingConfig.OffsetX"/>, <see cref="ImageFramingConfig.OffsetY"/> and
-    /// the user's own zoom are ever meaningful here: the returned
-    /// <see cref="ImageFramingConfig.Scale"/> is the plain fill ratio unless the user asked for a
-    /// zoom of their own.
-    /// </para>
+    /// incoming configuration untouched (bad geometry, or no usable face). Only the offsets and the
+    /// user's own zoom are meaningful here; the returned scale is the plain fill ratio.
     /// </summary>
     public static ImageFramingConfig? Compute(
         int imageWidth,
@@ -151,29 +120,8 @@ public static class AutoFramingCalculator
 
     /// <summary>
     /// The offset that brings <paramref name="nearPx"/>..<paramref name="farPx"/> just inside the
-    /// screen, and no further. Returned as the absolute position of the scaled picture's leading
-    /// edge, which is negative whenever the picture overflows the surface.
-    ///
-    /// <para>
-    /// <paramref name="centred"/> — where the plain fill crop already sits — is the starting point,
-    /// so a subject that clears both edges is returned untouched and a picture the photographer
-    /// framed well is not moved at all. When an edge is violated, the picture moves to the position
-    /// that clears that edge exactly: auto-framing nudges the composition, it does not re-make it.
-    /// </para>
-    ///
-    /// <para>
-    /// The result is then clamped to the offsets that still cover the surface, and that clamp is
-    /// what makes the "not the end of the picture" rule fall out for free. Once the picture's own
-    /// edge reaches the screen edge there is no offset left to give, so a subject standing at the
-    /// edge of the photograph is left where it is instead of being chased by a black band.
-    /// </para>
-    ///
-    /// <para>
-    /// A subject larger than the safe zone cannot be brought inside it at all — a pair standing far
-    /// apart on a narrow surface. That is the one case where the overhang is balanced rather than
-    /// nudged, because there is no clear position to nudge to and splitting the loss evenly is
-    /// better than spending it all on one side.
-    /// </para>
+    /// screen, starting from <paramref name="centred"/> and clamped so the picture still covers the
+    /// surface.
     /// </summary>
     private static double PanToClear(
         double nearPx,
@@ -211,13 +159,6 @@ public static class AutoFramingCalculator
     /// Picks the subject band: the union of every face that clears the confidence floor and is a
     /// comparable size to the largest one, extended below the tallest face by
     /// <see cref="AutoFramingOptions.TorsoExtendRatio"/> so the head-and-torso read is preserved.
-    ///
-    /// <para>
-    /// Keeping a group rather than one winner is what makes a picture with two characters frame
-    /// both of them. The relative floor is what keeps it from being carried away by a bystander:
-    /// two people standing together are within a few tens of percent of each other in area, while a
-    /// face far enough back to be background detail is a small fraction of the subject's.
-    /// </para>
     /// </summary>
     public static SubjectBand? SelectSubjects(
         IReadOnlyList<FaceBox>? faces,

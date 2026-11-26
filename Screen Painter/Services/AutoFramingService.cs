@@ -160,17 +160,15 @@ public class AutoFramingService : IAutoFramingService
             if (source == null)
                 return false;
 
-            var decision = AutoFramingGate.Classify(
+            if (AutoFramingGate.NeedsFraming(
                 source.Value.Width, source.Value.Height,
                 surface.width, surface.height,
-                _options);
-
-            if (decision == AutoFramingDecision.NeedsFraming)
+                _options))
                 return false;
 
             _logger.LogDebug(
-                "Auto-framing skipped ({Decision}) — source {W}x{H} already suits surface {SW}x{SH}",
-                decision, source.Value.Width, source.Value.Height, surface.width, surface.height);
+                "Auto-framing skipped — source {W}x{H} already suits surface {SW}x{SH}",
+                source.Value.Width, source.Value.Height, surface.width, surface.height);
 
             return true;
         }

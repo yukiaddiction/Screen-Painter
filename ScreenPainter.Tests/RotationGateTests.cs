@@ -91,7 +91,7 @@ public class RotationGateTests
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
         var collection = new WallpaperCollection { Id = "c", TimerIntervalMinutes = 15 };
-        gate.MarkRotated("c", now);
+        gate.CommitRotation("c", now);
 
         Assert.False(gate.ShouldRotateTimerCollection(collection, now.AddMinutes(10)));
     }
@@ -102,18 +102,18 @@ public class RotationGateTests
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
         var collection = new WallpaperCollection { Id = "c", TimerIntervalMinutes = 15 };
-        gate.MarkRotated("c", now);
+        gate.CommitRotation("c", now);
 
         Assert.True(gate.ShouldRotateTimerCollection(collection, now.AddMinutes(15)));
     }
 
     [Fact]
-    public void MarkRotated_ThenTryBegin_RespectsCooldown()
+    public void CommitRotation_ThenTryBegin_RespectsCooldown()
     {
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
 
-        gate.MarkRotated("c", now);
+        gate.CommitRotation("c", now);
 
         Assert.False(gate.TryBeginRotation("c", Cooldown, now.AddSeconds(1)));
         Assert.True(gate.TryGetLastRotated("c", out var stamp));
@@ -125,8 +125,8 @@ public class RotationGateTests
     {
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
-        gate.MarkRotated("existing", now);
-        gate.MarkRotated("deleted", now);
+        gate.CommitRotation("existing", now);
+        gate.CommitRotation("deleted", now);
 
         gate.PruneToValidIds(new[] { "existing" });
 
@@ -139,7 +139,7 @@ public class RotationGateTests
     {
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
-        gate.MarkRotated("ABC", now);
+        gate.CommitRotation("ABC", now);
 
         gate.PruneToValidIds(new[] { "abc" });
 
@@ -151,8 +151,8 @@ public class RotationGateTests
     {
         var gate = new RotationGate();
         var now = new DateTime(2026, 1, 1, 12, 0, 0);
-        gate.MarkRotated("a", now);
-        gate.MarkRotated("b", now);
+        gate.CommitRotation("a", now);
+        gate.CommitRotation("b", now);
 
         gate.PruneToValidIds(new[] { "a", "b" });
 

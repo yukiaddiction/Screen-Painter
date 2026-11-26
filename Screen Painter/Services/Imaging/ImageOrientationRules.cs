@@ -1,13 +1,9 @@
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// EXIF orientation as pure arithmetic: which orientations turn the stored pixels sideways, and how
-/// far a decoded bitmap must be rotated so the camera's picture displays upright.
-///
-/// <para>
-/// Platform-free so the Android helper and the unit tests share one definition. Rotations 5 and 7 are
-/// also mirrored by definition; this rule set only rotates them, which is the case the app hits.
-/// </para>
+/// EXIF orientation as pure arithmetic: which stored orientations turn the pixels sideways and how
+/// far a decoded bitmap must be rotated. Rotations 5 and 7 are also mirrored by definition, but this
+/// rule set only rotates them, which is the case the app hits.
 /// </summary>
 public static class ImageOrientationRules
 {

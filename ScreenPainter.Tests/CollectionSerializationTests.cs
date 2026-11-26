@@ -61,13 +61,13 @@ public class CollectionSerializationTests
     public void TransientViewState_IsNotSerialized()
     {
         var collection = SampleCollection();
-        collection.PreviewImagePaths = new List<string> { "/a.jpg" };
+        collection.Preview1 = "/a.jpg";
         collection.PreviewImagePath = "/a.jpg";
         collection.IsPreviewLoading = true;
 
         var json = JsonSerializer.Serialize(collection);
 
-        Assert.DoesNotContain("PreviewImagePaths", json);
+        Assert.DoesNotContain("Preview1", json);
         Assert.DoesNotContain("PreviewImagePath", json);
         Assert.DoesNotContain("IsPreviewLoading", json);
         Assert.DoesNotContain("previewImage", json);

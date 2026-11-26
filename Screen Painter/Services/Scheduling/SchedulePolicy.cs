@@ -19,18 +19,9 @@ public static class SchedulePolicy
     }
 
     /// <summary>
-    /// Returns true when a collection's schedule is active at <paramref name="localNow"/>.
-    ///
-    /// <para>
-    /// The selected days are the days the window <b>starts</b> on. A 22:00–06:00 window selected
-    /// for Monday is running at 03:00 on Tuesday, because that is Monday night; comparing the
-    /// current day there would switch the collection off halfway through its own window.
-    /// </para>
-    ///
-    /// <para>
-    /// An empty or missing day list means every day. A disabled schedule is always active, which is
-    /// what the callers relied on before this rule existed.
-    /// </para>
+    /// Returns true when a collection's schedule is active at <paramref name="localNow"/>. Selected
+    /// days are the days the window starts on, so a 22:00–06:00 Monday window still runs at 03:00 on
+    /// Tuesday. A disabled schedule is always active and an empty day list means every day.
     /// </summary>
     public static bool IsWithinSchedule(
         bool isScheduleEnabled,

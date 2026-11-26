@@ -1,11 +1,7 @@
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// Tunables for smart auto-framing. The defaults encode the agreed composition rule: a picture
-/// that is already the phone's size or shape is applied untouched, and anything else is framed by
-/// panning the plain fill crop — never by cropping into it. The subject is framed as a group —
-/// every face of a comparable size, not just the largest — and the frame moves only as far as the
-/// subject's own position requires. Every value is overridable from the "AutoFraming" appsettings
+/// Tunables for smart auto-framing; every value is overridable from the "AutoFraming" appsettings
 /// section.
 /// </summary>
 public class AutoFramingOptions
@@ -51,10 +47,9 @@ public class AutoFramingOptions
     public double TopMarginRatio { get; set; } = 0.03;
 
     /// <summary>
-    /// How large a face must be, relative to the largest one, to count as part of the subject
-    /// group. Two characters standing together are within a few tens of percent of each other in
-    /// area and are both framed; a face far enough back to be background detail falls below this
-    /// and is ignored, so it cannot drag the frame wide open.
+    /// How large a face must be, relative to the largest one, to count as part of the subject group.
+    /// Two characters standing together are both framed; a face far enough back to be background
+    /// detail falls below this and is ignored.
     /// </summary>
     public double RelativeFaceAreaRatio { get; set; } = 0.40;
 

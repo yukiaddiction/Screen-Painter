@@ -543,25 +543,6 @@ public class SettingsViewModel : BaseViewModel
         }
     }
 
-    public async Task PerformAutoCheckAsync()
-    {
-        if (!IsAutoUpdateCheckEnabled)
-            return;
-
-        try
-        {
-            var result = await _updateCheckService.CheckForUpdateAsync(bypassCooldown: false);
-
-            if (result.UpdateAvailable)
-            {
-                UpdateStatusText = $"Update available: v{result.LatestVersion}";
-            }
-        }
-        catch
-        {
-        }
-    }
-
     private static async Task OpenGitHubAsync()
     {
         await Browser.Default.OpenAsync(

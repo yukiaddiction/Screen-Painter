@@ -17,11 +17,9 @@ public static class ImageKey
     }
 
     /// <summary>
-    /// The identity of a file path. A cloud picture's cached copy is named after the hash of its
-    /// remote identifier, so a 64-hex file name may be that identifier and not a name at all. That is
-    /// only trusted when <paramref name="trustedCacheRoot"/> proves the file lives inside the app's
-    /// cache directory; any user file whose name happens to be 64 hex characters would otherwise be
-    /// mistaken for a cache entry and collide with a cloud picture.
+    /// The identity of a file path. A 64-hex file name is only trusted as a cloud key when
+    /// <paramref name="trustedCacheRoot"/> proves the file lives inside the app's cache directory;
+    /// otherwise a user file could be mistaken for a cache entry.
     /// </summary>
     public static string ForPath(string path, string? trustedCacheRoot = null)
     {

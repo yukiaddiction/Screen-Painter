@@ -5,33 +5,15 @@ using Screen_Painter.Services.Cache;
 namespace Screen_Painter.Services.Scheduling;
 
 /// <summary>
-/// The rule that keeps a wallpaper from coming back too soon.
-///
-/// <para>
-/// A picture may be applied again only once it has cleared <b>both</b> windows: it must be at least
-/// N rotations old <i>and</i> at least T minutes old. Either window alone leaves a hole — a short
-/// timer interval makes a rotation count elapse in minutes, while six screen-wakes in a row make an
-/// hour elapse in no rotations at all — so the two are combined with OR, which is the safe
-/// direction: being blocked by either one is enough.
-/// </para>
-///
-/// <para>
-/// Pure and platform-free — no MAUI, Android or I/O dependency — so the rule is unit-testable
-/// off-device. The caller owns the history and decides what to do when everything is blocked; this
-/// type only answers "may this one be applied?".
-/// </para>
+/// The rule that keeps a wallpaper from coming back too soon: a picture must clear both the rotation
+/// window and the time window, because either one alone leaves a hole.
 /// </summary>
 public static class RepeatGuard
 {
     /// <summary>
-    /// Whether <paramref name="candidateKey"/> may be applied now.
-    ///
-    /// <para>
-    /// A picture with no history is always allowed, so a brand-new picture never has to wait. But a
-    /// rotation window only means something in a pool large enough to satisfy it: with "no repeat
-    /// within 5" and only 3 pictures on disk, nothing could ever be applied. The window is therefore
-    /// clamped to one less than the pool, which is the largest value the pool can actually honour.
-    /// </para>
+    /// Whether <paramref name="candidateKey"/> may be applied now. A picture with no history is
+    /// always allowed, and the rotation window is clamped to one less than the pool so a pool too
+    /// small to satisfy the window can still rotate.
     /// </summary>
     public static bool CanApply(
         IReadOnlyList<ShownImage> history,
@@ -88,14 +70,8 @@ public static class RepeatGuard
     }
 
     /// <summary>
-    /// The picture to fall back to when every candidate is still too recent. Picks the one that has
-    /// been waiting longest, so the repeat is as far away as the pool allows, and logs the compromise
-    /// rather than rotating nothing.
-    ///
-    /// <para>
-    /// A picture that has never been applied wins outright — it is the only choice that repeats
-    /// nothing at all.
-    /// </para>
+    /// The picture to fall back to when every candidate is still too recent: the one that has been
+    /// waiting longest, or a picture that has never been applied.
     /// </summary>
     /// <returns>The chosen candidate, or <c>null</c> when the list is empty.</returns>
     public static T? PickFallback<T>(

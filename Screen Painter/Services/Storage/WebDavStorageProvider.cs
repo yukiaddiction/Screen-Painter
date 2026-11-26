@@ -233,7 +233,6 @@ public class WebDavStorageProvider : IStorageProvider
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ServerSemaphores = new();
     private const int MaxConcurrentPerServer = 3;
-    private const int MaxTrackedServers = 16;
 
     /// <summary>
     /// How many times a download request that produced no response is repeated. Kept small and
@@ -247,24 +246,6 @@ public class WebDavStorageProvider : IStorageProvider
     {
         var uri = new Uri(url);
         var baseUrl = $"{uri.Scheme}://{uri.Host}:{uri.Port}";
-
-        if (ServerSemaphores.Count > MaxTrackedServers)
-        {
-            foreach (var entry in ServerSemaphores)
-            {
-                if (entry.Key == baseUrl)
-                    continue;
-                // Only prune fully idle semaphores (no in-flight requests holding slots).
-                // Do NOT dispose removed entries: another thread may have already retrieved
-                // this instance from GetOrAdd and be about to call WaitAsync on it, which
-                // would throw ObjectDisposedException. An undisposed, unreferenced semaphore
-                // is reclaimed by the GC.
-                if (entry.Value.CurrentCount == MaxConcurrentPerServer)
-                {
-                    ServerSemaphores.TryRemove(entry.Key, out _);
-                }
-            }
-        }
 
         return ServerSemaphores.GetOrAdd(baseUrl, _ => new SemaphoreSlim(MaxConcurrentPerServer, MaxConcurrentPerServer));
     }

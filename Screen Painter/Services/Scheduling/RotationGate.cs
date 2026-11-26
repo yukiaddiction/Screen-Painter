@@ -6,20 +6,9 @@ using Screen_Painter.Models;
 namespace Screen_Painter.Services.Scheduling;
 
 /// <summary>
-/// Platform-agnostic gate that guarantees a single logical rotation per collection
-/// within a cooldown window, even when multiple triggers (timer + screen wake) fire
-/// simultaneously from different threads. Time is injected so the logic is deterministic
-/// and unit-testable.
-///
-/// <para>
-/// Timestamps are UTC. The callers used to pass <c>DateTime.Now</c>, so a clock change or a
-/// daylight-saving jump could either suppress rotation for an hour or let it fire twice.
-/// </para>
-///
-/// <para>
-/// When an <see cref="IRotationStore"/> is supplied, the gate starts from whatever was last
-/// committed, so a restarted service does not treat a collection as never rotated.
-/// </para>
+/// Platform-agnostic gate that guarantees a single logical rotation per collection within a cooldown
+/// window, even when timer and screen-wake triggers fire together. Timestamps are UTC and time is
+/// injected, so the logic is deterministic and unit-testable.
 /// </summary>
 public class RotationGate
 {
@@ -55,10 +44,8 @@ public class RotationGate
     }
 
     /// <summary>
-    /// Atomically claims a rotation window for the given collection. Returns true only if
-    /// the caller wins the claim (i.e. no other thread rotated it within the cooldown).
-    /// Uses ConcurrentDictionary CAS primitives so simultaneous timer + screen-wake events
-    /// cannot both rotate the same collection.
+    /// Atomically claims a rotation window for the given collection. Returns true only if the caller
+    /// wins the claim; simultaneous timer and screen-wake events cannot both rotate it.
     /// </summary>
     public bool TryBeginRotation(string collectionId, double cooldownSeconds, DateTime nowUtc)
     {
@@ -112,8 +99,6 @@ public class RotationGate
         DateTime? last = TryGetLastRotatedCore(collection.Id, out var lastTime) ? lastTime : null;
         return SchedulePolicy.ShouldRotateTimer(last, collection.TimerIntervalMinutes, nowUtc);
     }
-
-    public void MarkRotated(string collectionId, DateTime nowUtc) => CommitRotation(collectionId, nowUtc);
 
     public bool TryGetLastRotated(string collectionId, out DateTime lastRotated)
         => _lastRotated.TryGetValue(collectionId, out lastRotated);

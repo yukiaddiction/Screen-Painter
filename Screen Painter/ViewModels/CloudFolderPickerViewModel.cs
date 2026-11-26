@@ -46,8 +46,6 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         set => SetProperty(ref _statusMessage, value);
     }
 
-    public TaskCompletionSource<FolderSource?>? TaskCompletionSource { get; set; }
-
     public ICommand SelectFolderCommand { get; }
 
     /// <summary>
@@ -268,7 +266,6 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
             { "SelectedFolderSource", finalSource }
         };
 
-        TaskCompletionSource?.TrySetResult(finalSource);
         System.Diagnostics.Debug.WriteLine($"[CloudFolderPicker] Folder selected: {finalSource.Name} — path: {CurrentUrl}");
         // Awaited through the guarded helper: the command can be tapped twice before the pop
         // completes, and the second tap used to start a second navigation.

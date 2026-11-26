@@ -108,13 +108,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<LogService>();
 
         // Platform Wallpaper Service DI
-#if ANDROID
         builder.Services.AddSingleton<IWallpaperService, Platforms.Android.WallpaperServiceAndroid>();
         builder.Services.AddSingleton<IFaceDetector, Platforms.Android.FaceDetectorAndroid>();
-#else
-        builder.Services.AddSingleton<IWallpaperService, WallpaperServiceStandard>();
-        builder.Services.AddSingleton<IFaceDetector, FaceDetectorModel.Null>();
-#endif
 
         // Register ViewModels
         builder.Services.AddTransient<CollectionsViewModel>();

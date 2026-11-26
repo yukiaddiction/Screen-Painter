@@ -30,33 +30,41 @@ public class WallpaperCollectionStateTests
     {
         var collection = new WallpaperCollection
         {
-            PreviewImagePaths = new List<string> { "/a.jpg", "/b.jpg" }
+            Preview1 = "/a.jpg",
+            Preview2 = "/b.jpg"
         };
 
         Assert.True(collection.HasPreview);
+        Assert.True(collection.HasPreview1);
+        Assert.True(collection.HasPreview2);
+        Assert.False(collection.HasPreview3);
+        Assert.False(collection.HasPreview4);
         Assert.False(collection.ShowPlaceholder);
     }
 
     [Fact]
-    public void PreviewImagePaths_SetNull_CoercesToEmptyList()
+    public void ClearingThePreviewCells_ShowsPlaceholderAgain()
     {
-        var collection = new WallpaperCollection { PreviewImagePaths = null! };
+        var collection = new WallpaperCollection { Preview1 = "/a.jpg" };
 
-        Assert.NotNull(collection.PreviewImagePaths);
-        Assert.Empty(collection.PreviewImagePaths);
+        collection.Preview1 = null;
+
         Assert.False(collection.HasPreview);
+        Assert.False(collection.HasPreview1);
+        Assert.True(collection.ShowPlaceholder);
     }
 
     [Fact]
-    public void SettingPreviewImagePaths_RaisesDependentPropertyChanges()
+    public void SettingPreviewCell_RaisesDependentPropertyChanges()
     {
         var collection = new WallpaperCollection();
         var changed = new List<string>();
         collection.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? string.Empty);
 
-        collection.PreviewImagePaths = new List<string> { "/x.jpg" };
+        collection.Preview1 = "/x.jpg";
 
-        Assert.Contains(nameof(WallpaperCollection.PreviewImagePaths), changed);
+        Assert.Contains(nameof(WallpaperCollection.Preview1), changed);
+        Assert.Contains(nameof(WallpaperCollection.HasPreview1), changed);
         Assert.Contains(nameof(WallpaperCollection.HasPreview), changed);
         Assert.Contains(nameof(WallpaperCollection.ShowPlaceholder), changed);
     }

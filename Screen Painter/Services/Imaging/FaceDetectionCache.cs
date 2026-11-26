@@ -12,15 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// One cached detection outcome.
-///
-/// <para>
-/// <see cref="DetectionKey"/> is the stable identity of the image, <b>not</b> a local file path.
-/// Cloud images are deleted from the cache directory after every apply and re-downloaded under
-/// the same name, so a path-keyed cache would never hit for them; the remote identifier survives
-/// that cycle. The image dimensions are part of the key because normalized face boxes are only
-/// meaningful against the bitmap they were measured on.
-/// </para>
+/// One cached detection outcome. <see cref="DetectionKey"/> is the stable image identity (never a
+/// local file path), and the cached dimensions are part of the key.
 /// </summary>
 public class FaceDetectionEntry
 {
@@ -64,17 +57,14 @@ public class FaceDetectionCache
     private Dictionary<string, FaceDetectionEntry>? _entries;
 
     /// <summary>
-    /// The same entries grouped by the caller's detection key (the composed dimensions/model suffix
-    /// stripped off). <see cref="TryGetArbitrarySizeAsync"/> cannot know the dimensions in advance,
-    /// so it needs every variant of one picture; this index keeps that from meaning a scan of the
-    /// entire cache.
+    /// The same entries grouped by the caller's detection key, so
+    /// <see cref="TryGetArbitrarySizeAsync"/> can find every variant of one picture without a scan.
     /// </summary>
     private Dictionary<string, List<FaceDetectionEntry>>? _entriesByCallerKey;
 
     /// <summary>
-    /// Set when the last load failed for a reason that is not corruption. While it is set, saves are
-    /// refused: the file still holds detections nobody could read, and overwriting it would turn one
-    /// transient IO failure into permanent data loss.
+    /// Set when the last load failed for a reason other than corruption; saves are refused while it
+    /// is set, so an unreadable file is never overwritten with partial data.
     /// </summary>
     private bool _loadFailed;
 
@@ -82,11 +72,8 @@ public class FaceDetectionCache
     private readonly ConcurrentDictionary<string, Task<FaceDetectionResult?>> _inFlight = new();
 
     /// <summary>
-    /// Writes are coalesced. A refill analyses several freshly downloaded pictures in a row, and
-    /// rewriting the whole JSON file once per picture made a batch quadratic in file size. A save
-    /// that follows a quiet period is written immediately — a second instance, or the next process
-    /// start, has to see what this one just learned — while saves inside the window are folded into
-    /// one write.
+    /// Writes are coalesced: one delayed write folds a batch of new detections into a single file
+    /// rewrite instead of one rewrite per picture.
     /// </summary>
     private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(5);
 
@@ -118,13 +105,8 @@ public class FaceDetectionCache
     }
 
     /// <summary>
-    /// Returns the cached detection for this image, running the detector once on a miss.
-    ///
-    /// <para>
-    /// Detection is best-effort by contract: a missing, unreadable or too-small file, a hung
-    /// detector, and any thrown exception all resolve to <c>null</c> rather than propagating, so
-    /// auto-framing can never break the wallpaper apply that triggered it.
-    /// </para>
+    /// Returns the cached detection for this image, running the detector once on a miss. Detection
+    /// is best-effort by contract: every failure resolves to <c>null</c> instead of propagating.
     /// </summary>
     public async Task<FaceDetectionResult?> GetOrDetectAsync(
         string detectionKey,
@@ -223,13 +205,8 @@ public class FaceDetectionCache
     }
 
     /// <summary>
-    /// Looks up a detection when the caller does not know the cached dimensions yet. The stored
-    /// dimensions are authoritative and are returned alongside the faces.
-    ///
-    /// <para>
-    /// The model version is part of the match: normalized boxes are that model's opinion, so a
-    /// bumped model must re-detect instead of reusing geometry from an older one.
-    /// </para>
+    /// Looks up a detection when the caller does not know the cached dimensions yet; the model
+    /// version is part of the match, so a bumped model re-detects instead of reusing old geometry.
     /// </summary>
     public async Task<FaceDetectionResult?> TryGetArbitrarySizeAsync(string detectionKey, string modelVersion)
     {
@@ -264,31 +241,6 @@ public class FaceDetectionCache
             }
 
             return match == null ? null : ToResult(match);
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
-
-    public async Task<FaceDetectionResult?> TryGetAsync(
-        string detectionKey,
-        int imageWidth,
-        int imageHeight,
-        string modelVersion)
-    {
-        var key = BuildKey(detectionKey, imageWidth, imageHeight, modelVersion);
-        if (key.Length == 0)
-            return null;
-
-        await _gate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            var entries = await LoadUnlockedAsync().ConfigureAwait(false);
-            if (!entries.TryGetValue(key, out var match))
-                return null;
-
-            return match.DetectedAtUtc < DateTime.UtcNow - _ttl ? null : ToResult(match);
         }
         finally
         {
@@ -406,10 +358,8 @@ public class FaceDetectionCache
         };
 
     /// <summary>
-    /// The cache read under the gate. Readers used to receive the shared list and the gate was
-    /// released immediately, so LINQ could enumerate it while StoreAsync mutated it; every lookup now
-    /// holds the gate until it has its answer, which is the same guarantee without copying the whole
-    /// cache on each call.
+    /// The cache read under the gate. Readers hold the gate until they have their answer, so a
+    /// lookup cannot enumerate a list that a concurrent store is mutating.
     /// </summary>
     private async Task<Dictionary<string, FaceDetectionEntry>> LoadUnlockedAsync()
     {

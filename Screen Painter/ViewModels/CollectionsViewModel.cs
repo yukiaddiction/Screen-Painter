@@ -169,7 +169,10 @@ public class CollectionsViewModel : BaseViewModel
                                 {
                                     if (!token.IsCancellationRequested)
                                     {
-                                        collection.PreviewImagePaths = sampleImages;
+                                        collection.Preview1 = sampleImages.ElementAtOrDefault(0);
+                                        collection.Preview2 = sampleImages.ElementAtOrDefault(1);
+                                        collection.Preview3 = sampleImages.ElementAtOrDefault(2);
+                                        collection.Preview4 = sampleImages.ElementAtOrDefault(3);
                                         collection.PreviewImagePath = sampleImages.FirstOrDefault();
                                         collection.IsPreviewLoading = false;
                                     }

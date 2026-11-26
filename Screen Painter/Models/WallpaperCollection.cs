@@ -121,29 +121,60 @@ public class WallpaperCollection : INotifyPropertyChanged
     [JsonIgnore]
     public string? PreviewImageSource => PreviewImagePath;
 
+    /// <summary>Cell 1 of the Browse collage; a thumbnail path, never the original picture.</summary>
     [JsonIgnore]
-    public List<string> PreviewImagePaths
-    {
-        get => _previewImagePaths;
-        set
-        {
-            _previewImagePaths = value ?? new List<string>();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(HasPreview));
-            OnPropertyChanged(nameof(ShowPlaceholder));
-        }
-    }
-    private List<string> _previewImagePaths = new();
+    public string? Preview1 { get => _preview1; set => SetPreview(ref _preview1, value, nameof(Preview1), nameof(HasPreview1)); }
+    private string? _preview1;
+
+    /// <summary>Cell 2 of the Browse collage; a thumbnail path, never the original picture.</summary>
+    [JsonIgnore]
+    public string? Preview2 { get => _preview2; set => SetPreview(ref _preview2, value, nameof(Preview2), nameof(HasPreview2)); }
+    private string? _preview2;
+
+    /// <summary>Cell 3 of the Browse collage; a thumbnail path, never the original picture.</summary>
+    [JsonIgnore]
+    public string? Preview3 { get => _preview3; set => SetPreview(ref _preview3, value, nameof(Preview3), nameof(HasPreview3)); }
+    private string? _preview3;
+
+    /// <summary>Cell 4 of the Browse collage; a thumbnail path, never the original picture.</summary>
+    [JsonIgnore]
+    public string? Preview4 { get => _preview4; set => SetPreview(ref _preview4, value, nameof(Preview4), nameof(HasPreview4)); }
+    private string? _preview4;
+
+    [JsonIgnore]
+    public bool HasPreview1 => !string.IsNullOrEmpty(_preview1);
+
+    [JsonIgnore]
+    public bool HasPreview2 => !string.IsNullOrEmpty(_preview2);
+
+    [JsonIgnore]
+    public bool HasPreview3 => !string.IsNullOrEmpty(_preview3);
+
+    [JsonIgnore]
+    public bool HasPreview4 => !string.IsNullOrEmpty(_preview4);
 
     [JsonIgnore]
     public bool IsPreviewLoading { get => _isPreviewLoading; set { if (_isPreviewLoading != value) { _isPreviewLoading = value; OnPropertyChanged(); OnPropertyChanged(nameof(ShowPlaceholder)); } } }
     private bool _isPreviewLoading;
 
     [JsonIgnore]
-    public bool HasPreview => _previewImagePaths.Count > 0;
+    public bool HasPreview => HasPreview1 || HasPreview2 || HasPreview3 || HasPreview4;
 
     [JsonIgnore]
-    public bool ShowPlaceholder => !_isPreviewLoading && _previewImagePaths.Count == 0;
+    public bool ShowPlaceholder => !_isPreviewLoading && !HasPreview;
+
+    /// <summary>Sets one collage cell and raises the visibility flags derived from it.</summary>
+    private void SetPreview(ref string? field, string? value, string previewProperty, string hasProperty)
+    {
+        if (field == value)
+            return;
+
+        field = value;
+        OnPropertyChanged(previewProperty);
+        OnPropertyChanged(hasProperty);
+        OnPropertyChanged(nameof(HasPreview));
+        OnPropertyChanged(nameof(ShowPlaceholder));
+    }
 
     /// <summary>
     /// Height of this collection's tile in the Browse bento grid, assigned by the view model from

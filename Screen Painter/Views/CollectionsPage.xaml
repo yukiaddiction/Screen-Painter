@@ -67,17 +67,13 @@
                                       RowSpacing="{StaticResource CollageCellSpacing}"
                                       ColumnSpacing="{StaticResource CollageCellSpacing}">
                                     <Image Grid.Row="0" Grid.Column="0" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
-                                           Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=0}"
-                                           IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=0}" />
+                                           Source="{Binding Preview1}" IsVisible="{Binding HasPreview1}" />
                                     <Image Grid.Row="0" Grid.Column="1" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
-                                           Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=1}"
-                                           IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=1}" />
+                                           Source="{Binding Preview2}" IsVisible="{Binding HasPreview2}" />
                                     <Image Grid.Row="1" Grid.Column="0" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
-                                           Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=2}"
-                                           IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=2}" />
+                                           Source="{Binding Preview3}" IsVisible="{Binding HasPreview3}" />
                                     <Image Grid.Row="1" Grid.Column="1" Aspect="AspectFill" AutomationProperties.IsInAccessibleTree="False"
-                                           Source="{Binding PreviewImagePaths, Converter={StaticResource PreviewImageAtIndex}, ConverterParameter=3}"
-                                           IsVisible="{Binding PreviewImagePaths, Converter={StaticResource PreviewCellVisible}, ConverterParameter=3}" />
+                                           Source="{Binding Preview4}" IsVisible="{Binding HasPreview4}" />
                                 </Grid>
 
                                 <!-- Loading skeleton with gradient sweep shimmer -->

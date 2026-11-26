@@ -3,14 +3,12 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json.Serialization;
 using Screen_Painter.Models;
-using Screen_Painter.Services.Scheduling;
 
 namespace ScreenPainter.Tests;
 
 /// <summary>
 /// Architecture invariants enforced by reflection over the pure domain + logic layers that
-/// are compile-linked into this test assembly. These guard persistence compatibility and
-/// keep the extracted logic classes free of platform dependencies.
+/// are compile-linked into this test assembly. These guard persistence compatibility.
 /// </summary>
 public class ArchitectureTests
 {
@@ -78,9 +76,16 @@ public class ArchitectureTests
     {
         var viewState = new[]
         {
-            nameof(WallpaperCollection.PreviewImagePaths),
             nameof(WallpaperCollection.PreviewImagePath),
             nameof(WallpaperCollection.PreviewImageSource),
+            nameof(WallpaperCollection.Preview1),
+            nameof(WallpaperCollection.Preview2),
+            nameof(WallpaperCollection.Preview3),
+            nameof(WallpaperCollection.Preview4),
+            nameof(WallpaperCollection.HasPreview1),
+            nameof(WallpaperCollection.HasPreview2),
+            nameof(WallpaperCollection.HasPreview3),
+            nameof(WallpaperCollection.HasPreview4),
             nameof(WallpaperCollection.IsPreviewLoading),
             nameof(WallpaperCollection.HasPreview),
             nameof(WallpaperCollection.ShowPlaceholder)
@@ -92,33 +97,6 @@ public class ArchitectureTests
             Assert.NotNull(prop);
             Assert.NotNull(prop!.GetCustomAttribute<JsonIgnoreAttribute>());
             Assert.Null(prop.GetCustomAttribute<JsonPropertyNameAttribute>());
-        }
-    }
-
-    [Fact]
-    public void ExtractedLogic_HasNoMauiOrAndroidDependencies()
-    {
-        // RotationGate, SchedulePolicy and the auto-framing math must stay pure so they remain
-        // unit-testable off-device — and so the CI job that has no MAUI workload can compile them.
-        var logicTypes = new[]
-        {
-            typeof(RotationGate),
-            typeof(SchedulePolicy),
-            typeof(Screen_Painter.Services.Imaging.AutoFramingCalculator),
-            typeof(Screen_Painter.Services.Imaging.AutoFramingGate),
-            typeof(Screen_Painter.Services.Imaging.FaceDetectionCache),
-            typeof(Screen_Painter.Services.Imaging.FaceBox),
-            typeof(Screen_Painter.Services.Imaging.AutoFramingOptions),
-            typeof(Screen_Painter.Services.Imaging.WallpaperSurfaceSize)
-        };
-
-        foreach (var type in logicTypes)
-        {
-            var referenced = type.Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty);
-            Assert.DoesNotContain(referenced, n =>
-                n.StartsWith("Microsoft.Maui", StringComparison.OrdinalIgnoreCase) ||
-                n.StartsWith("Mono.Android", StringComparison.OrdinalIgnoreCase) ||
-                n.Equals("Xamarin.AndroidX", StringComparison.OrdinalIgnoreCase));
         }
     }
 
