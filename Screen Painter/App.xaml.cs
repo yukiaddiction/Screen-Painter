@@ -4,8 +4,15 @@ namespace Screen_Painter
 {
     public partial class App : Application
     {
-        public App()
+        private readonly ILogger<App> _logger;
+        private readonly Services.Imaging.FaceDetectionCache _detectionCache;
+
+        // Injected rather than looked up: the composition root is the only thing that should know
+        // how dependencies are built, and both of these are registered singletons.
+        public App(ILogger<App> logger, Services.Imaging.FaceDetectionCache detectionCache)
         {
+            _logger = logger;
+            _detectionCache = detectionCache;
             InitializeComponent();
 
             var themePref = Microsoft.Maui.Storage.Preferences.Default.Get(AppConstants.AppThemePreferenceKey, AppConstants.DefaultAppTheme);
@@ -15,8 +22,7 @@ namespace Screen_Painter
             // during startup can stall the first frame on slow storage.
             _ = System.Threading.Tasks.Task.Run(Screen_Painter.Services.Logging.FileLogger.PurgeOldLogs);
 
-            ServiceAccessor.GetService<Microsoft.Extensions.Logging.ILogger<App>>()
-                ?.LogInformation("App started — theme: {Theme}", themePref);
+            _logger.LogInformation("App started — theme: {Theme}", themePref);
         }
 
         protected override Window CreateWindow(IActivationState? activationState)
@@ -32,9 +38,16 @@ namespace Screen_Painter
             return window;
         }
 
-        private static async System.Threading.Tasks.Task FlushBuffersAsync()
+        private async System.Threading.Tasks.Task FlushBuffersAsync()
         {
-            await FlushFaceDetectionCacheAsync();
+            try
+            {
+                await _detectionCache.FlushAsync();
+            }
+            catch (System.Exception ex)
+            {
+                _logger.LogWarning(ex, "Face detection cache flush failed");
+            }
 
             try
             {
@@ -42,21 +55,7 @@ namespace Screen_Painter
             }
             catch (System.Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"[Log flush failed]: {ex.Message}");
-            }
-        }
-
-        private static async System.Threading.Tasks.Task FlushFaceDetectionCacheAsync()
-        {
-            try
-            {
-                var cache = ServiceAccessor.GetService<Services.Imaging.FaceDetectionCache>();
-                if (cache != null)
-                    await cache.FlushAsync();
-            }
-            catch (System.Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[Face detection cache flush failed]: {ex.Message}");
+                _logger.LogWarning(ex, "Log flush failed");
             }
         }
     }
