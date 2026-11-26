@@ -93,7 +93,7 @@ public class LocalStorageProvider : IStorageProvider
             {
                 try
                 {
-                    QueryAndroidMediaStore(normalizedPath, folderSource.PathOrUrl, result);
+                    QueryAndroidMediaStore(normalizedPath, result);
                 }
                 catch
                 {
@@ -107,58 +107,250 @@ public class LocalStorageProvider : IStorageProvider
     }
 
 #if ANDROID
-    private static void QueryAndroidMediaStore(string targetPath, string contentUriString, List<string> resultList)
+    /// <summary>
+    /// Fallback listing for a folder the file system could not enumerate directly (a SAF tree that
+    /// is not a plain directory). The folder filter runs inside MediaStore instead of over every
+    /// image row on the device, and each row comes back as its content URI — the identity the rest
+    /// of the pipeline already opens through the content resolver — so no row needs the per-file
+    /// existence check that scoped storage would answer with "missing".
+    /// </summary>
+    private static void QueryAndroidMediaStore(string targetPath, List<string> resultList)
     {
         try
         {
             var context = Android.App.Application.Context;
-            var projection = new[] { Android.Provider.MediaStore.Images.Media.InterfaceConsts.Data };
-            
             var externalUri = Android.Provider.MediaStore.Images.Media.ExternalContentUri;
-            if (externalUri == null) return;
+            if (externalUri == null || context.ContentResolver == null)
+                return;
 
-            using var cursor = context.ContentResolver?.Query(
-                externalUri,
-                projection,
-                null,
-                null,
-                null);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            if (cursor != null)
-            {
-                int dataColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.Data);
-                if (dataColumn >= 0)
-                {
-                    while (cursor.MoveToNext())
-                    {
-                        var filePath = cursor.GetString(dataColumn);
-                        if (!string.IsNullOrEmpty(filePath) && File.Exists(filePath))
-                        {
-                            // Require the separator boundary: a plain StartsWith made the
-                            // folder "/Pictures" also match "/Pictures2/...", pulling in
-                            // pictures from a neighbouring folder.
-                            var targetPrefix = targetPath.EndsWith("/", StringComparison.Ordinal)
-                                ? targetPath
-                                : targetPath + "/";
-
-                            if (string.IsNullOrEmpty(targetPath) || filePath.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase))
-                            {
-                                var ext = Path.GetExtension(filePath).ToLowerInvariant();
-                                if (ImageExtensions.Valid.Contains(ext) && !resultList.Contains(filePath))
-                                {
-                                    resultList.Add(filePath);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // RELATIVE_PATH replaced the deprecated DATA column in API 29. Older devices only have
+            // DATA, so their folder filter has to be expressed against absolute paths there.
+            if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                QueryByRelativePath(context, externalUri, targetPath, resultList, seen);
+            else
+                QueryByAbsolutePath(context, externalUri, targetPath, resultList, seen);
         }
         catch
         {
             // Ignore query errors
         }
     }
+
+    /// <summary>
+    /// Lists the selected folder (and its descendants) on API 29+, where RELATIVE_PATH is the
+    /// volume-relative path the storage layer can filter on without touching unrelated rows.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("android29.0")]
+    private static void QueryByRelativePath(
+        Android.Content.Context context,
+        Android.Net.Uri externalUri,
+        string targetPath,
+        List<string> resultList,
+        HashSet<string> seen)
+    {
+        var relativeFolder = GetRelativeFolderPath(targetPath);
+        var resolver = context.ContentResolver;
+        if (resolver == null)
+            return;
+
+        var projection = new[]
+        {
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.Id,
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.DisplayName,
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.RelativePath
+        };
+
+        string? selection = null;
+        string[]? selectionArgs = null;
+        if (!string.IsNullOrEmpty(relativeFolder))
+        {
+            // The separator prefix matches the folder itself and everything below it; a bare
+            // StartsWith in the old code made "/Pictures" also match "/Pictures2".
+            var prefix = EscapeLike(relativeFolder.TrimEnd('/') + "/");
+            selection = $"{Android.Provider.MediaStore.Images.Media.InterfaceConsts.RelativePath} LIKE ? ESCAPE '\\'";
+            selectionArgs = new[] { prefix + "%" };
+        }
+
+        using var cursor = resolver.Query(externalUri, projection, selection, selectionArgs, null);
+        if (cursor == null)
+            return;
+
+        int idColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.Id);
+        int nameColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.DisplayName);
+        int pathColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.RelativePath);
+        if (idColumn < 0)
+            return;
+
+        while (cursor.MoveToNext())
+        {
+            if (!IsSupportedImageName(nameColumn >= 0 ? cursor.GetString(nameColumn) : null))
+                continue;
+
+            // The LIKE is only a pre-filter (a folder name may itself contain % or _), so the
+            // separator boundary is verified here before a row is offered.
+            if (pathColumn >= 0 && !string.IsNullOrEmpty(relativeFolder) &&
+                !IsUnderFolder(cursor.GetString(pathColumn), relativeFolder))
+            {
+                continue;
+            }
+
+            AddContentUri(externalUri, cursor.GetLong(idColumn), resultList, seen);
+        }
+    }
+
+    /// <summary>
+    /// Lists the selected folder on pre-API-29 devices. DATA is the only path column available
+    /// there; it is used for the folder filter but never returned, so the listing stays a content
+    /// URI like every other row.
+    /// </summary>
+    private static void QueryByAbsolutePath(
+        Android.Content.Context context,
+        Android.Net.Uri externalUri,
+        string targetPath,
+        List<string> resultList,
+        HashSet<string> seen)
+    {
+        var resolver = context.ContentResolver;
+        if (resolver == null)
+            return;
+
+        var projection = new[]
+        {
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.Id,
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.DisplayName,
+            Android.Provider.MediaStore.Images.Media.InterfaceConsts.Data
+        };
+
+        var folderPrefix = string.IsNullOrEmpty(targetPath) ? string.Empty : targetPath.TrimEnd('/') + "/";
+
+        string? selection = null;
+        string[]? selectionArgs = null;
+        if (folderPrefix.Length > 0)
+        {
+            selection = $"{Android.Provider.MediaStore.Images.Media.InterfaceConsts.Data} LIKE ? ESCAPE '\\'";
+            selectionArgs = new[] { EscapeLike(folderPrefix) + "%" };
+        }
+
+        using var cursor = resolver.Query(externalUri, projection, selection, selectionArgs, null);
+        if (cursor == null)
+            return;
+
+        int idColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.Id);
+        int nameColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.DisplayName);
+        int dataColumn = cursor.GetColumnIndex(Android.Provider.MediaStore.Images.Media.InterfaceConsts.Data);
+        if (idColumn < 0)
+            return;
+
+        while (cursor.MoveToNext())
+        {
+            if (folderPrefix.Length > 0)
+            {
+                var filePath = dataColumn >= 0 ? cursor.GetString(dataColumn) : null;
+                if (string.IsNullOrEmpty(filePath) ||
+                    !filePath.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            if (!IsSupportedImageName(nameColumn >= 0 ? cursor.GetString(nameColumn) : null))
+                continue;
+
+            AddContentUri(externalUri, cursor.GetLong(idColumn), resultList, seen);
+        }
+    }
+
+    /// <summary>
+    /// Offers one row as its content URI. A row without a usable id cannot be addressed by URI, so
+    /// it is skipped rather than returned as a path that scoped storage may not open.
+    /// </summary>
+    private static void AddContentUri(
+        Android.Net.Uri externalUri,
+        long rowId,
+        List<string> resultList,
+        HashSet<string> seen)
+    {
+        if (rowId <= 0)
+            return;
+
+        var identifier = Android.Content.ContentUris.WithAppendedId(externalUri, rowId)?.ToString();
+        if (!string.IsNullOrEmpty(identifier) && seen.Add(identifier))
+            resultList.Add(identifier);
+    }
+
+    /// <summary>
+    /// The volume-relative form of a folder ("Pictures/Walls/") that MediaStore's RELATIVE_PATH
+    /// stores, derived from the absolute path the storage layer works with
+    /// ("/storage/emulated/0/Pictures/Walls"). Returns <c>null</c> when the folder is a volume root
+    /// or outside a known volume: no filter is then applied, which matches the old "list everything"
+    /// behaviour.
+    /// </summary>
+    private static string? GetRelativeFolderPath(string targetPath)
+    {
+        if (string.IsNullOrEmpty(targetPath))
+            return null;
+
+        var path = targetPath.Replace('\\', '/').TrimEnd('/');
+
+        const string primaryPrefix = "/storage/emulated/0/";
+        if (path.StartsWith(primaryPrefix, StringComparison.OrdinalIgnoreCase))
+            return path.Substring(primaryPrefix.Length);
+
+        const string storagePrefix = "/storage/";
+        if (path.StartsWith(storagePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = path.Substring(storagePrefix.Length);
+            var slash = rest.IndexOf('/');
+            if (slash <= 0 || slash + 1 >= rest.Length)
+                return null;
+
+            var volumeId = rest.Substring(0, slash);
+            var remainder = rest.Substring(slash + 1);
+
+            // "/storage/emulated/<user>" is the root of an emulated volume, not a folder on it.
+            if (volumeId.Equals("emulated", StringComparison.OrdinalIgnoreCase) &&
+                remainder.IndexOf('/') < 0)
+            {
+                return null;
+            }
+
+            return remainder;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True when a row's RELATIVE_PATH sits inside the selected folder. The separator boundary is
+    /// part of the test so a folder can never pull in a neighbouring folder with the same prefix.
+    /// </summary>
+    private static bool IsUnderFolder(string? rowRelativePath, string folderRelativePath)
+    {
+        if (string.IsNullOrEmpty(rowRelativePath))
+            return false;
+
+        var prefix = folderRelativePath.TrimEnd('/') + "/";
+        return rowRelativePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A row without a display name is still a MediaStore image row; one with an extension the app
+    /// cannot decode is skipped, which is the purpose the old per-file extension test served.
+    /// </summary>
+    private static bool IsSupportedImageName(string? displayName)
+    {
+        if (string.IsNullOrEmpty(displayName))
+            return true;
+
+        var ext = Path.GetExtension(displayName).ToLowerInvariant();
+        return ImageExtensions.Valid.Contains(ext);
+    }
+
+    /// <summary>Escapes the LIKE wildcards so a folder literally named "a_b" cannot widen the query.</summary>
+    private static string EscapeLike(string value)
+        => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 #endif
 
     private static List<string> SafeEnumerateFilesRecursive(string rootDir, CancellationToken ct = default)

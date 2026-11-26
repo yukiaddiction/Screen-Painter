@@ -214,6 +214,10 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 }
             }
 
+            // Restored pages are on screen before any page is appended, so they earn their heights
+            // now; LoadMoreAsync only re-rhythms the slice it actually added.
+            ApplyBentoRhythm(0);
+
             HasMore = _enumerator.HasMore;
             UpdateStatusText();
 
@@ -301,11 +305,12 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
             var newItems = batch.Select(CreateItem).ToList();
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
+                var startIndex = Images.Count;
                 foreach (var item in newItems)
                 {
                     Images.Add(item);
                 }
-                ApplyBentoRhythm();
+                ApplyBentoRhythm(startIndex);
                 HasMore = _enumerator.HasMore;
                 UpdateStatusText();
             });
@@ -518,11 +523,13 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     /// <summary>
     /// Assigns the staggered tile heights for the bento grid. Pictures are only ever appended, so
-    /// an existing tile keeps the height its position already earned.
+    /// an existing tile keeps the height its position already earned; only the slice that starts at
+    /// <paramref name="startIndex"/> is recomputed instead of walking the whole loaded gallery after
+    /// every page.
     /// </summary>
-    private void ApplyBentoRhythm()
+    private void ApplyBentoRhythm(int startIndex)
     {
-        for (int i = 0; i < Images.Count; i++)
+        for (int i = Math.Max(0, startIndex); i < Images.Count; i++)
         {
             Images[i].BentoTileHeight = BentoRhythm.ForIndex(i);
         }

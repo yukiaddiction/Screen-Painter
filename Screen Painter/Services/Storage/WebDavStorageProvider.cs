@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -10,7 +9,6 @@ using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Screen_Painter.Models;
@@ -51,6 +49,31 @@ public class WebDavStorageProvider : IStorageProvider
     /// </summary>
     private readonly ILogger<WebDavStorageProvider> _logger;
 
+    /// <summary>
+    /// How long a folder's image index is reused before the tree is walked again. A refill used to
+    /// re-run a full recursive PROPFIND per folder on every rotation — dozens of requests to answer
+    /// a question whose answer changes when a person adds a picture to a folder. Six hours is the
+    /// trade from the audit: new pictures appear within a day's worth of rotations, and the server
+    /// stops being asked the same thing over and over.
+    /// </summary>
+    private static readonly TimeSpan ImageIndexTtl = TimeSpan.FromHours(6);
+
+    /// <summary>Bound on the cached indexes; each one holds a folder's whole identifier list.</summary>
+    private const int MaxImageIndexCacheEntries = 16;
+
+    /// <summary>
+    /// Per-folder image index, keyed by folder id and normalized root URL. Instance-scoped: the
+    /// provider is a DI singleton, so every refill shares it, and a test that builds its own
+    /// provider starts cold.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, ImageIndex> _imageIndexCache = new(StringComparer.Ordinal);
+
+    private sealed class ImageIndex
+    {
+        public List<string> Identifiers { get; init; } = new();
+        public DateTime ExpiresUtc { get; init; }
+    }
+
     private static readonly HttpClient HttpClient;
 
     /// <summary>
@@ -61,15 +84,151 @@ public class WebDavStorageProvider : IStorageProvider
     /// </summary>
     private static readonly HttpClient DownloadHttpClient;
 
-    private static XDocument ParseWebDavXml(string xml)
+    /// <summary>
+    /// Total-size guard for one PROPFIND body. This is no longer a memory bound: the body is parsed
+    /// as it arrives, one entry at a time, so the ceiling only stops a server from streaming an
+    /// endless listing; a large library no longer has to fit in a string and an XML tree.
+    /// </summary>
+    private const long MaxPropfindCharacters = 64L * 1024 * 1024;
+
+    /// <summary>One <c>&lt;d:response&gt;</c> from a PROPFIND multistatus body.</summary>
+    private sealed class PropfindEntry
     {
-        using var reader = System.Xml.XmlReader.Create(new StringReader(xml), new System.Xml.XmlReaderSettings
+        public string Href { get; init; } = string.Empty;
+        public bool IsCollection { get; init; }
+        public DateTime? LastModifiedUtc { get; init; }
+    }
+
+    /// <summary>
+    /// One PROPFIND with its body already parsed. The body is consumed while the per-server
+    /// concurrency slot is held — a listing still counts as one in-flight request for the whole
+    /// transfer — but nothing buffers the document as a string any more.
+    /// </summary>
+    private sealed class PropfindResult
+    {
+        public HttpStatusCode StatusCode { get; init; }
+        public string ReasonPhrase { get; init; } = string.Empty;
+        public string FinalUrl { get; init; } = string.Empty;
+        public List<PropfindEntry> Entries { get; init; } = new();
+
+        /// <summary>Set when the status was fine but the body could not be read as XML.</summary>
+        public string? XmlError { get; init; }
+
+        public bool IsSuccess => (int)StatusCode is >= 200 and < 300;
+    }
+
+    /// <summary>
+    /// Parses a PROPFIND multistatus straight off the response stream and returns one entry per
+    /// <c>&lt;d:response&gt;</c>. The whole document used to be buffered as a string and then built
+    /// into an <c>XDocument</c> — two copies of a listing that can be tens of megabytes on a large
+    /// library. Only the element being read is materialised here.
+    /// </summary>
+    private static async Task<List<PropfindEntry>> ParsePropfindEntriesAsync(Stream body, CancellationToken ct)
+    {
+        var entries = new List<PropfindEntry>();
+
+        var settings = new System.Xml.XmlReaderSettings
         {
+            Async = true,
             DtdProcessing = System.Xml.DtdProcessing.Prohibit,
             XmlResolver = null,
-            MaxCharactersInDocument = 16 * 1024 * 1024
-        });
-        return XDocument.Load(reader);
+            IgnoreComments = true,
+            IgnoreProcessingInstructions = true,
+            IgnoreWhitespace = true,
+            MaxCharactersInDocument = MaxPropfindCharacters
+        };
+
+        using var reader = System.Xml.XmlReader.Create(body, settings);
+
+        string href = string.Empty;
+        bool isCollection = false;
+        DateTime? lastModifiedUtc = null;
+        bool inResponse = false;
+
+        while (await reader.ReadAsync().ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (reader.NodeType == System.Xml.XmlNodeType.Element)
+            {
+                if (reader.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase))
+                {
+                    href = string.Empty;
+                    isCollection = false;
+                    lastModifiedUtc = null;
+                    inResponse = !reader.IsEmptyElement;
+                    continue;
+                }
+
+                if (!inResponse)
+                    continue;
+
+                if (reader.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase))
+                {
+                    href = await ReadElementTextAsync(reader, ct).ConfigureAwait(false);
+                }
+                else if (reader.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase))
+                {
+                    isCollection = true;
+                }
+                else if (reader.LocalName.Equals("getlastmodified", StringComparison.OrdinalIgnoreCase))
+                {
+                    var raw = await ReadElementTextAsync(reader, ct).ConfigureAwait(false);
+                    if (DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                    {
+                        lastModifiedUtc = parsed.UtcDateTime;
+                    }
+                }
+            }
+            else if (inResponse &&
+                     reader.NodeType == System.Xml.XmlNodeType.EndElement &&
+                     reader.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase))
+            {
+                entries.Add(new PropfindEntry
+                {
+                    Href = href,
+                    IsCollection = isCollection,
+                    LastModifiedUtc = lastModifiedUtc
+                });
+
+                href = string.Empty;
+                isCollection = false;
+                lastModifiedUtc = null;
+                inResponse = false;
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Collects the text of the element the reader is currently on, leaving the reader on its end
+    /// tag so the outer loop still sees the boundary of the enclosing element. The streaming reader
+    /// has no <c>XElement</c> to hand back, and reading the content element-by-element is what keeps
+    /// memory flat while a multistatus body is enumerated.
+    /// </summary>
+    private static async Task<string> ReadElementTextAsync(System.Xml.XmlReader reader, CancellationToken ct)
+    {
+        if (reader.IsEmptyElement)
+            return string.Empty;
+
+        var text = new StringBuilder();
+
+        while (await reader.ReadAsync().ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (reader.NodeType == System.Xml.XmlNodeType.EndElement)
+                break;
+
+            if (reader.NodeType == System.Xml.XmlNodeType.Element)
+                break;
+
+            text.Append(reader.Value);
+        }
+
+        return text.ToString();
     }
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ServerSemaphores = new();
@@ -198,43 +357,41 @@ public class WebDavStorageProvider : IStorageProvider
 
         try
         {
-            var (response, contentString, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, WebDavHrefPolicy.GetOrigin(normalizedUrl), username, password, CancellationToken.None);
-            using (response)
+            var propfind = await SendWebDavPropfindAsync(
+                normalizedUrl,
+                WebDavHrefPolicy.GetOrigin(normalizedUrl),
+                username,
+                password,
+                CancellationToken.None);
+
+            result.StatusCode = (int)propfind.StatusCode;
+
+            if (propfind.IsSuccess)
             {
-                result.StatusCode = (int)response.StatusCode;
+                result.Success = true;
+                result.Message = $"Connected successfully (HTTP {(int)propfind.StatusCode} {propfind.ReasonPhrase})";
 
-                if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.MultiStatus)
+                if (propfind.XmlError != null)
                 {
-                    result.Success = true;
-                    result.Message = $"Connected successfully (HTTP {(int)response.StatusCode} {response.ReasonPhrase})";
-
-                    if (!string.IsNullOrEmpty(contentString))
-                    {
-                        try
-                        {
-                            var doc = ParseWebDavXml(contentString);
-                            var responseNodes = doc.Descendants().Where(x => x.Name.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase));
-                            result.ItemsFound = responseNodes.Count();
-                            result.Details.Add($"Discovered {result.ItemsFound} XML response items from WebDAV server.");
-                        }
-                        catch (Exception xmlEx)
-                        {
-                            result.Details.Add($"XML Parsing warning: {xmlEx.Message}");
-                        }
-                    }
+                    result.Details.Add($"XML Parsing warning: {propfind.XmlError}");
                 }
                 else
                 {
-                    result.Success = false;
-                    result.Message = $"HTTP Error {(int)response.StatusCode} ({response.ReasonPhrase})";
-                    if (response.StatusCode == HttpStatusCode.Unauthorized)
-                    {
-                        result.Details.Add("401 Unauthorized: Check username and password/token.");
-                    }
-                    else if (response.StatusCode == HttpStatusCode.NotFound)
-                    {
-                        result.Details.Add("404 Not Found: WebDAV URI path does not exist on server.");
-                    }
+                    result.ItemsFound = propfind.Entries.Count;
+                    result.Details.Add($"Discovered {result.ItemsFound} XML response items from WebDAV server.");
+                }
+            }
+            else
+            {
+                result.Success = false;
+                result.Message = $"HTTP Error {(int)propfind.StatusCode} ({propfind.ReasonPhrase})";
+                if (propfind.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    result.Details.Add("401 Unauthorized: Check username and password/token.");
+                }
+                else if (propfind.StatusCode == HttpStatusCode.NotFound)
+                {
+                    result.Details.Add("404 Not Found: WebDAV URI path does not exist on server.");
                 }
             }
         }
@@ -261,40 +418,42 @@ public class WebDavStorageProvider : IStorageProvider
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
             string normalizedUrl = NormalizeWebDavUrl(folderSource.PathOrUrl);
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
+            var propfind = await SendWebDavPropfindAsync(normalizedUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
 
-            sb.AppendLine($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
-            sb.AppendLine($"Final Resolved URL: {finalUrl}");
+            sb.AppendLine($"HTTP Status: {(int)propfind.StatusCode} {propfind.ReasonPhrase}");
+            sb.AppendLine($"Final Resolved URL: {propfind.FinalUrl}");
 
-            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
+            if (!propfind.IsSuccess)
             {
-                response.Dispose();
-                sb.AppendLine($"[ERROR]: Server rejected PROPFIND with HTTP {(int)response.StatusCode}");
+                sb.AppendLine($"[ERROR]: Server rejected PROPFIND with HTTP {(int)propfind.StatusCode}");
                 return sb.ToString();
             }
 
-            var doc = ParseWebDavXml(xmlContent);
-            response.Dispose();
-            var responseNodes = doc.Descendants().Where(x => x.Name.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (propfind.XmlError != null)
+            {
+                sb.AppendLine($"[ERROR]: XML parse failed — {propfind.XmlError}");
+                return sb.ToString();
+            }
 
-            sb.AppendLine($"Total XML <response> nodes found: {responseNodes.Count}");
+            var responseEntries = propfind.Entries;
+
+            sb.AppendLine($"Total XML <response> nodes found: {responseEntries.Count}");
 
             int sampleCount = 0;
             int imageMatchCount = 0;
 
-            foreach (var resp in responseNodes)
+            foreach (var entry in responseEntries)
             {
-                var hrefNode = resp.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase));
-                var href = hrefNode?.Value;
+                var href = entry.Href;
                 if (string.IsNullOrEmpty(href)) continue;
 
                 // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
                 if (fullUri is null) continue;
                 var cleanPath = Uri.UnescapeDataString(new Uri(fullUri).AbsolutePath);
                 var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
 
-                bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
+                bool isCollection = entry.IsCollection;
 
                 if (sampleCount < 5)
                 {
@@ -310,7 +469,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             sb.AppendLine($"----------------------------------------");
             sb.AppendLine($"TOTAL VALID IMAGE FILES MATCHED: {imageMatchCount}");
-            if (imageMatchCount == 0 && responseNodes.Count > 0)
+            if (imageMatchCount == 0 && responseEntries.Count > 0)
             {
                 sb.AppendLine("WARNING: Server returned XML response nodes, but 0 matched valid image extensions (.jpg, .png, .webp). Check sample hrefs above.");
             }
@@ -361,7 +520,7 @@ public class WebDavStorageProvider : IStorageProvider
         Array.Clear(authBytes, 0, authBytes.Length);
     }
 
-    private static async Task<(HttpResponseMessage response, string content, string finalUrl)> SendWebDavPropfindAsync(
+    private static async Task<PropfindResult> SendWebDavPropfindAsync(
         string targetUrl,
         Uri? accountOrigin,
         string username,
@@ -391,7 +550,10 @@ public class WebDavStorageProvider : IStorageProvider
                     if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(request, username, password);
 
-                    response = await HttpClient.SendAsync(request, ct);
+                    // ResponseHeadersRead is what makes the streaming below real: with the default
+                    // completion option HttpClient buffers the whole response before returning, so
+                    // the listing would still be held in memory as one block before parsing began.
+                    response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -441,13 +603,11 @@ public class WebDavStorageProvider : IStorageProvider
                     if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(bodylessRequest, username, password);
 
-                    var bodylessResponse = await HttpClient.SendAsync(bodylessRequest, ct);
-                    var bodylessContent = await bodylessResponse.Content.ReadAsStringAsync(ct);
-                    return (bodylessResponse, bodylessContent, currentUrl);
+                    var bodylessResponse = await HttpClient.SendAsync(bodylessRequest, HttpCompletionOption.ResponseHeadersRead, ct);
+                    return await ReadPropfindResultAsync(bodylessResponse, currentUrl, ct).ConfigureAwait(false);
                 }
 
-                var contentString = await response.Content.ReadAsStringAsync(ct);
-                return (response, contentString, currentUrl);
+                return await ReadPropfindResultAsync(response, currentUrl, ct).ConfigureAwait(false);
             }
 
             throw new Exception("Too many HTTP redirects.");
@@ -458,6 +618,63 @@ public class WebDavStorageProvider : IStorageProvider
         }
     }
 
+    /// <summary>
+    /// Reads one PROPFIND response to the end while the caller still holds the server's concurrency
+    /// slot, then disposes it. A non-2xx status is not parsed: the body of a rejected request is not
+    /// a listing, and the callers only report the status.
+    /// </summary>
+    private static async Task<PropfindResult> ReadPropfindResultAsync(
+        HttpResponseMessage response,
+        string finalUrl,
+        CancellationToken ct)
+    {
+        using (response)
+        {
+            var status = response.StatusCode;
+            var reason = response.ReasonPhrase ?? string.Empty;
+
+            if ((int)status is < 200 or >= 300)
+            {
+                return new PropfindResult
+                {
+                    StatusCode = status,
+                    ReasonPhrase = reason,
+                    FinalUrl = finalUrl
+                };
+            }
+
+            try
+            {
+                var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                var entries = await ParsePropfindEntriesAsync(body, ct).ConfigureAwait(false);
+
+                return new PropfindResult
+                {
+                    StatusCode = status,
+                    ReasonPhrase = reason,
+                    FinalUrl = finalUrl,
+                    Entries = entries
+                };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // A body that is not XML is reported rather than thrown: the diagnostic paths have to
+                // show what the server actually answered instead of failing the entire scan quietly.
+                return new PropfindResult
+                {
+                    StatusCode = status,
+                    ReasonPhrase = reason,
+                    FinalUrl = finalUrl,
+                    XmlError = ex.Message
+                };
+            }
+        }
+    }
+
     public async Task<List<string>> ListImageIdentifiersAsync(FolderSource folderSource, CancellationToken ct = default)
     {
         var result = new List<string>();
@@ -465,6 +682,16 @@ public class WebDavStorageProvider : IStorageProvider
         {
             _logger.LogWarning("WebDAV listing skipped for folder {Name} — no URL configured", folderSource.Name);
             return result;
+        }
+
+        var indexKey = GetImageIndexKey(folderSource);
+        if (_imageIndexCache.TryGetValue(indexKey, out var cachedIndex) && cachedIndex.ExpiresUtc > DateTime.UtcNow)
+        {
+            // Serving the cached index is the whole point of PERF-01: the refill asks for the same
+            // folder every time, and the previous scan is still what a fresh one would find.
+            _logger.LogInformation("WebDAV listing served from the folder index — folder: {Name}, images: {Count}, expires: {Expires:HH:mm} UTC",
+                folderSource.Name, cachedIndex.Identifiers.Count, cachedIndex.ExpiresUtc);
+            return new List<string>(cachedIndex.Identifiers);
         }
 
         var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
@@ -499,7 +726,48 @@ public class WebDavStorageProvider : IStorageProvider
                 folderSource.Name, Screen_Painter.Services.Logging.LogRedactor.Url(folderSource.PathOrUrl), result.Count);
         }
 
+        // Only a complete, non-empty walk is worth remembering. Caching an empty or partial result
+        // would hide pictures added after a transient failure for the whole TTL.
+        if (failure == null && result.Count > 0)
+            StoreImageIndex(indexKey, result);
+
         return result;
+    }
+
+    private static string GetImageIndexKey(FolderSource folderSource)
+        => string.IsNullOrEmpty(folderSource.Id)
+            ? NormalizeWebDavUrl(folderSource.PathOrUrl)
+            : folderSource.Id + "|" + NormalizeWebDavUrl(folderSource.PathOrUrl);
+
+    private void StoreImageIndex(string indexKey, List<string> identifiers)
+    {
+        var now = DateTime.UtcNow;
+
+        _imageIndexCache[indexKey] = new ImageIndex
+        {
+            Identifiers = new List<string>(identifiers),
+            ExpiresUtc = now + ImageIndexTtl
+        };
+
+        if (_imageIndexCache.Count <= MaxImageIndexCacheEntries)
+            return;
+
+        // Drop expired indexes first; if the cap is still exceeded, drop whichever remain until it
+        // is back under it. A missed index only costs one more scan.
+        foreach (var entry in _imageIndexCache)
+        {
+            if (entry.Value.ExpiresUtc <= now)
+                _imageIndexCache.TryRemove(entry.Key, out _);
+        }
+
+        foreach (var entry in _imageIndexCache)
+        {
+            if (_imageIndexCache.Count <= MaxImageIndexCacheEntries)
+                break;
+
+            if (!string.Equals(entry.Key, indexKey, StringComparison.Ordinal))
+                _imageIndexCache.TryRemove(entry.Key, out _);
+        }
     }
 
     public async Task<WebDavDirectoryListing> ListDirectoryEntriesAsync(FolderSource folderSource, string directoryUrl, CancellationToken ct = default)
@@ -517,36 +785,28 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, ct);
-            using (response)
-            {
-                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
-                    return listing;
-            }
+            var propfind = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, ct);
+
+            if (!propfind.IsSuccess || propfind.XmlError != null)
+                return listing;
 
             ct.ThrowIfCancellationRequested();
-
-            var doc = ParseWebDavXml(xmlContent);
-            var responseNodes = doc.Descendants().Where(x => x.Name.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase));
 
             var imageSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var folderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var resp in responseNodes)
+            foreach (var entry in propfind.Entries)
             {
-                var hrefNode = resp.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase));
-                var href = hrefNode?.Value;
+                var href = entry.Href;
                 if (string.IsNullOrEmpty(href)) continue;
 
                 // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
                 if (fullUri is null) continue;
 
-                bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
-
-                if (isCollection)
+                if (entry.IsCollection)
                 {
-                    if (!string.Equals(fullUri.TrimEnd('/'), finalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) && folderSet.Add(fullUri))
+                    if (!string.Equals(fullUri.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) && folderSet.Add(fullUri))
                     {
                         listing.Subfolders.Add(fullUri);
                     }
@@ -557,15 +817,11 @@ public class WebDavStorageProvider : IStorageProvider
                     var ext = Path.GetExtension(cleanPath).ToLowerInvariant();
                     if (ImageExtensions.Valid.Contains(ext) && imageSet.Add(fullUri))
                     {
-                        DateTime? lastModifiedUtc = null;
-                        var lastModifiedNode = resp.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals("getlastmodified", StringComparison.OrdinalIgnoreCase));
-                        if (!string.IsNullOrEmpty(lastModifiedNode?.Value) &&
-                            DateTimeOffset.TryParse(lastModifiedNode.Value, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                        listing.Images.Add(new WebDavImageEntry
                         {
-                            lastModifiedUtc = parsed.UtcDateTime;
-                        }
-
-                        listing.Images.Add(new WebDavImageEntry { Url = fullUri, LastModifiedUtc = lastModifiedUtc });
+                            Url = fullUri,
+                            LastModifiedUtc = entry.LastModifiedUtc
+                        });
                     }
                 }
             }
@@ -604,49 +860,48 @@ public class WebDavStorageProvider : IStorageProvider
         ExceptionDispatchInfo? scanFailure = null;
         try
         {
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(currentUrl, GetAccountOrigin(folderSource), username, password, ct);
-            using (response)
-            {
-                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
-                {
-                    // The whole subtree is abandoned here. Logged, because this is the exact point
-                    // where a stale credential or an expired session used to produce an empty
-                    // folder listing that nothing anywhere reported.
-                    if (currentDepth == 0)
-                    {
-                        _logger.LogWarning("WebDAV list failed — HTTP {Status} {Reason} at {Url}",
-                            (int)response.StatusCode, response.ReasonPhrase, finalUrl);
-                    }
-                    else
-                    {
-                        _logger.LogWarning("WebDAV list skipped subfolder — HTTP {Status} {Reason} at {Url}",
-                            (int)response.StatusCode, response.ReasonPhrase, finalUrl);
-                    }
+            var propfind = await SendWebDavPropfindAsync(currentUrl, GetAccountOrigin(folderSource), username, password, ct);
 
-                    return;
+            if (!propfind.IsSuccess)
+            {
+                // The whole subtree is abandoned here. Logged, because this is the exact point
+                // where a stale credential or an expired session used to produce an empty
+                // folder listing that nothing anywhere reported.
+                if (currentDepth == 0)
+                {
+                    _logger.LogWarning("WebDAV list failed — HTTP {Status} {Reason} at {Url}",
+                        (int)propfind.StatusCode, propfind.ReasonPhrase, propfind.FinalUrl);
                 }
+                else
+                {
+                    _logger.LogWarning("WebDAV list skipped subfolder — HTTP {Status} {Reason} at {Url}",
+                        (int)propfind.StatusCode, propfind.ReasonPhrase, propfind.FinalUrl);
+                }
+
+                return;
             }
 
-            var doc = ParseWebDavXml(xmlContent);
-            var responseNodes = doc.Descendants().Where(x => x.Name.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase));
+            if (propfind.XmlError != null)
+            {
+                _logger.LogWarning("WebDAV list skipped directory — unreadable XML at {Url}: {Message}",
+                    propfind.FinalUrl, propfind.XmlError);
+                return;
+            }
 
             var subfolderUrls = new List<string>();
 
-            foreach (var resp in responseNodes)
+            foreach (var entry in propfind.Entries)
             {
-                var hrefNode = resp.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase));
-                var href = hrefNode?.Value;
+                var href = entry.Href;
                 if (string.IsNullOrEmpty(href)) continue;
 
                 // An href outside the account's origin is not a picture this account owns.
-                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, href)?.ToString();
                 if (fullUri is null) continue;
 
-                bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
-
-                if (isCollection)
+                if (entry.IsCollection)
                 {
-                    if (!string.Equals(fullUri.TrimEnd('/'), finalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(fullUri.TrimEnd('/'), propfind.FinalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                     {
                         subfolderUrls.Add(fullUri);
                     }
@@ -699,34 +954,24 @@ public class WebDavStorageProvider : IStorageProvider
             var username = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedUsername) ?? string.Empty;
             var password = await _secureStorage.DecryptAndGetAsync(folderSource.EncryptedPasswordOrToken) ?? string.Empty;
 
-            var (response, xmlContent, finalUrl) = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
-            using (response)
+            var propfind = await SendWebDavPropfindAsync(targetUrl, GetAccountOrigin(folderSource), username, password, CancellationToken.None);
+
+            if (!propfind.IsSuccess || propfind.XmlError != null)
+                return result;
+
+            foreach (var entry in propfind.Entries)
             {
-                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.MultiStatus)
-                    return result;
-            }
+                if (!entry.IsCollection || string.IsNullOrEmpty(entry.Href))
+                    continue;
 
-            var doc = ParseWebDavXml(xmlContent);
-            var responseNodes = doc.Descendants().Where(x => x.Name.LocalName.Equals("response", StringComparison.OrdinalIgnoreCase));
+                var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), propfind.FinalUrl, entry.Href)?.ToString();
+                if (fullUri is null) continue;
 
-            foreach (var resp in responseNodes)
-            {
-                var hrefNode = resp.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase));
-                var href = hrefNode?.Value;
-
-                bool isCollection = resp.Descendants().Any(x => x.Name.LocalName.Equals("collection", StringComparison.OrdinalIgnoreCase));
-
-                if (isCollection && !string.IsNullOrEmpty(href))
+                if (!string.Equals(fullUri.TrimEnd('/'), targetUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                 {
-                    var fullUri = WebDavHrefPolicy.Resolve(GetAccountOrigin(folderSource), finalUrl, href)?.ToString();
-                    if (fullUri is null) continue;
-
-                    if (!string.Equals(fullUri.TrimEnd('/'), targetUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                    if (!result.Contains(fullUri))
                     {
-                        if (!result.Contains(fullUri))
-                        {
-                            result.Add(fullUri);
-                        }
+                        result.Add(fullUri);
                     }
                 }
             }

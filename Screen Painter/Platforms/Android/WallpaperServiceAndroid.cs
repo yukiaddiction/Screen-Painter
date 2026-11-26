@@ -68,16 +68,31 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             // bitmap that overflows when the user returns to a portrait screen.
             var (screenWidth, screenHeight) = GetNaturalWallpaperSize(context);
 
-            using var originalBitmap = DecodeBitmapWithSubsampling(context, imagePath, screenWidth, screenHeight);
-            if (originalBitmap == null)
-                return false;
+            // Only the full-screen frame has to stay alive until the wallpaper manager has taken
+            // its copy: the decoded source is released the moment the frame exists. Holding both
+            // through SetBitmap kept a decoded picture, the frame and the manager's own copy of the
+            // frame alive together — three full-screen bitmaps at the peak of an apply.
+            Bitmap framedBitmap;
+            using (var originalBitmap = DecodeBitmapWithSubsampling(context, imagePath, screenWidth, screenHeight))
+            {
+                if (originalBitmap == null)
+                    return false;
 
-            using var framedBitmap = ApplyDeviceFullScreenFraming(originalBitmap, framingConfig, screenWidth, screenHeight);
+                framedBitmap = ApplyDeviceFullScreenFraming(originalBitmap, framingConfig, screenWidth, screenHeight);
+            }
 
-            if (!SetWallpaperOnManager(wallpaperManager, framedBitmap, targetScreen))
-                return false;
+            try
+            {
+                if (!SetWallpaperOnManager(wallpaperManager, framedBitmap, targetScreen))
+                    return false;
 
-            return true;
+                return true;
+            }
+            finally
+            {
+                framedBitmap.Recycle();
+                framedBitmap.Dispose();
+            }
         }
         catch (Exception ex)
         {

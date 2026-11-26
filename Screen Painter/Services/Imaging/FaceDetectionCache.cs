@@ -55,7 +55,21 @@ public class FaceDetectionCache
     private readonly TimeSpan _ttl;
     private readonly int _maxEntries;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private List<FaceDetectionEntry>? _entries;
+
+    /// <summary>
+    /// The whole cache in memory, keyed by the composed detection key. Lookups used to walk a list
+    /// entry by entry under the lock; the dictionary makes the common exact-key hit independent of
+    /// how many pictures have been learned.
+    /// </summary>
+    private Dictionary<string, FaceDetectionEntry>? _entries;
+
+    /// <summary>
+    /// The same entries grouped by the caller's detection key (the composed dimensions/model suffix
+    /// stripped off). <see cref="TryGetArbitrarySizeAsync"/> cannot know the dimensions in advance,
+    /// so it needs every variant of one picture; this index keeps that from meaning a scan of the
+    /// entire cache.
+    /// </summary>
+    private Dictionary<string, List<FaceDetectionEntry>>? _entriesByCallerKey;
 
     /// <summary>
     /// Set when the last load failed for a reason that is not corruption. While it is set, saves are
@@ -67,7 +81,24 @@ public class FaceDetectionCache
     /// <summary>Detections currently running, so a second caller for the same picture joins instead of repeating it.</summary>
     private readonly ConcurrentDictionary<string, Task<FaceDetectionResult?>> _inFlight = new();
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    /// <summary>
+    /// Writes are coalesced. A refill analyses several freshly downloaded pictures in a row, and
+    /// rewriting the whole JSON file once per picture made a batch quadratic in file size. A save
+    /// that follows a quiet period is written immediately — a second instance, or the next process
+    /// start, has to see what this one just learned — while saves inside the window are folded into
+    /// one write.
+    /// </summary>
+    private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(5);
+
+    private bool _dirty;
+    private DateTime _lastSaveUtc = DateTime.MinValue;
+    private CancellationTokenSource? _pendingSave;
+
+    /// <summary>
+    /// Compact on purpose: this file is read by the app, not by a person, and the indentation only
+    /// made every debounced rewrite larger.
+    /// </summary>
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
     public FaceDetectionCache(string filePath, ILogger logger, TimeSpan ttl, int maxEntries)
     {
@@ -205,27 +236,39 @@ public class FaceDetectionCache
         if (string.IsNullOrEmpty(detectionKey))
             return null;
 
-        var prefix = detectionKey + "|";
-        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
-        var cutoff = DateTime.UtcNow - _ttl;
-
-        var match = entries
-            .Where(e => e.DetectionKey.StartsWith(prefix, StringComparison.Ordinal) &&
-                        string.Equals(e.ModelVersion, modelVersion, StringComparison.Ordinal) &&
-                        e.DetectedAtUtc >= cutoff &&
-                        e.ImageWidth > 0 && e.ImageHeight > 0)
-            .OrderByDescending(e => e.DetectedAtUtc)
-            .FirstOrDefault();
-
-        if (match == null)
-            return null;
-
-        return new FaceDetectionResult
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            Faces = match.Faces ?? Array.Empty<FaceBox>(),
-            ImageWidth = match.ImageWidth,
-            ImageHeight = match.ImageHeight
-        };
+            await LoadUnlockedAsync().ConfigureAwait(false);
+            if (_entriesByCallerKey == null ||
+                !_entriesByCallerKey.TryGetValue(detectionKey, out var candidates) ||
+                candidates.Count == 0)
+            {
+                return null;
+            }
+
+            var cutoff = DateTime.UtcNow - _ttl;
+            FaceDetectionEntry? match = null;
+
+            foreach (var candidate in candidates)
+            {
+                if (!string.Equals(candidate.ModelVersion, modelVersion, StringComparison.Ordinal) ||
+                    candidate.DetectedAtUtc < cutoff ||
+                    candidate.ImageWidth <= 0 || candidate.ImageHeight <= 0)
+                {
+                    continue;
+                }
+
+                if (match == null || candidate.DetectedAtUtc > match.DetectedAtUtc)
+                    match = candidate;
+            }
+
+            return match == null ? null : ToResult(match);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<FaceDetectionResult?> TryGetAsync(
@@ -238,22 +281,19 @@ public class FaceDetectionCache
         if (key.Length == 0)
             return null;
 
-        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
-        var cutoff = DateTime.UtcNow - _ttl;
-
-        var match = entries.FirstOrDefault(e =>
-            string.Equals(e.DetectionKey, key, StringComparison.Ordinal) &&
-            e.DetectedAtUtc >= cutoff);
-
-        if (match == null)
-            return null;
-
-        return new FaceDetectionResult
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            Faces = match.Faces ?? Array.Empty<FaceBox>(),
-            ImageWidth = match.ImageWidth,
-            ImageHeight = match.ImageHeight
-        };
+            var entries = await LoadUnlockedAsync().ConfigureAwait(false);
+            if (!entries.TryGetValue(key, out var match))
+                return null;
+
+            return match.DetectedAtUtc < DateTime.UtcNow - _ttl ? null : ToResult(match);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task StoreAsync(
@@ -273,11 +313,11 @@ public class FaceDetectionCache
             var entries = await LoadUnlockedAsync().ConfigureAwait(false);
             var cutoff = DateTime.UtcNow - _ttl;
 
-            entries.RemoveAll(e =>
+            RemoveWhereUnlocked(e =>
                 string.Equals(e.DetectionKey, key, StringComparison.Ordinal) ||
                 e.DetectedAtUtc < cutoff);
 
-            entries.Add(new FaceDetectionEntry
+            entries[key] = new FaceDetectionEntry
             {
                 DetectionKey = key,
                 ModelVersion = modelVersion,
@@ -285,10 +325,16 @@ public class FaceDetectionCache
                 ImageHeight = imageHeight,
                 Faces = faces?.ToArray() ?? Array.Empty<FaceBox>(),
                 DetectedAtUtc = DateTime.UtcNow
-            });
+            };
 
-            PruneUnlocked(entries);
-            await SaveUnlockedAsync(entries).ConfigureAwait(false);
+            PruneUnlocked();
+            RebuildCallerKeyIndexUnlocked();
+            _dirty = true;
+
+            if (DateTime.UtcNow - _lastSaveUtc >= SaveDebounce)
+                await FlushLockedAsync().ConfigureAwait(false);
+            else
+                ScheduleSaveLocked();
         }
         finally
         {
@@ -307,8 +353,10 @@ public class FaceDetectionCache
             if (_loadFailed)
                 return;
 
-            _entries = new List<FaceDetectionEntry>();
-            await SaveUnlockedAsync(_entries).ConfigureAwait(false);
+            _entries = new Dictionary<string, FaceDetectionEntry>(StringComparer.Ordinal);
+            _entriesByCallerKey = new Dictionary<string, List<FaceDetectionEntry>>(StringComparer.Ordinal);
+            _dirty = true;
+            await FlushLockedAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -318,28 +366,12 @@ public class FaceDetectionCache
 
     public async Task<int> CountAsync()
     {
-        var entries = await LoadSnapshotAsync().ConfigureAwait(false);
-        var cutoff = DateTime.UtcNow - _ttl;
-        return entries.Count(e => e.DetectedAtUtc >= cutoff);
-    }
-
-    /// <summary>
-    /// A private copy of the entries, taken while the gate is held.
-    ///
-    /// <para>
-    /// The reader used to receive the shared list and the gate was released immediately, so LINQ
-    /// could enumerate it while StoreAsync or ClearAsync mutated it under the lock: the classic
-    /// "collection was modified" crash, and a torn view of the cache. Copying under the lock costs
-    /// one allocation per lookup and removes the whole class of race.
-    /// </para>
-    /// </summary>
-    private async Task<List<FaceDetectionEntry>> LoadSnapshotAsync()
-    {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             var entries = await LoadUnlockedAsync().ConfigureAwait(false);
-            return new List<FaceDetectionEntry>(entries);
+            var cutoff = DateTime.UtcNow - _ttl;
+            return entries.Values.Count(e => e.DetectedAtUtc >= cutoff);
         }
         finally
         {
@@ -347,7 +379,39 @@ public class FaceDetectionCache
         }
     }
 
-    private async Task<List<FaceDetectionEntry>> LoadUnlockedAsync()
+    /// <summary>
+    /// Writes any detection the debounce window is still holding. Called when the app stops: Android
+    /// may kill a stopped process, and the last few seconds of learned detections would otherwise be
+    /// lost for nothing.
+    /// </summary>
+    public async Task FlushAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await FlushLockedAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static FaceDetectionResult ToResult(FaceDetectionEntry entry)
+        => new()
+        {
+            Faces = entry.Faces ?? Array.Empty<FaceBox>(),
+            ImageWidth = entry.ImageWidth,
+            ImageHeight = entry.ImageHeight
+        };
+
+    /// <summary>
+    /// The cache read under the gate. Readers used to receive the shared list and the gate was
+    /// released immediately, so LINQ could enumerate it while StoreAsync mutated it; every lookup now
+    /// holds the gate until it has its answer, which is the same guarantee without copying the whole
+    /// cache on each call.
+    /// </summary>
+    private async Task<Dictionary<string, FaceDetectionEntry>> LoadUnlockedAsync()
     {
         if (_entries != null)
             return _entries;
@@ -363,11 +427,12 @@ public class FaceDetectionCache
                     // Entries from a different model cannot answer this build's questions, so they
                     // are dropped on load rather than lingering and matching by prefix.
                     int dropped = parsed.RemoveAll(e =>
-                        !string.Equals(e.ModelVersion, FaceDetectorModel.Version, StringComparison.Ordinal));
+                        e == null || !string.Equals(e.ModelVersion, FaceDetectorModel.Version, StringComparison.Ordinal));
                     if (dropped > 0)
                         _logger?.LogInformation("Dropped {Count} cached detections from a different model version", dropped);
 
-                    _entries = parsed;
+                    _entries = BuildIndex(parsed);
+                    RebuildCallerKeyIndexUnlocked();
                     _loadFailed = false;
                     return _entries;
                 }
@@ -389,12 +454,32 @@ public class FaceDetectionCache
             // until that retry succeeds, so this cannot silently overwrite the unread file.
             _logger?.LogError(ex, "Failed to read face detection cache — retrying later");
             _loadFailed = true;
-            return new List<FaceDetectionEntry>();
+            return new Dictionary<string, FaceDetectionEntry>(StringComparer.Ordinal);
         }
 
-        _entries = new List<FaceDetectionEntry>();
+        _entries = new Dictionary<string, FaceDetectionEntry>(StringComparer.Ordinal);
+        _entriesByCallerKey = new Dictionary<string, List<FaceDetectionEntry>>(StringComparer.Ordinal);
         _loadFailed = false;
         return _entries;
+    }
+
+    private static Dictionary<string, FaceDetectionEntry> BuildIndex(List<FaceDetectionEntry> parsed)
+    {
+        var index = new Dictionary<string, FaceDetectionEntry>(Math.Max(4, parsed.Count), StringComparer.Ordinal);
+        foreach (var entry in parsed)
+        {
+            if (entry == null || string.IsNullOrEmpty(entry.DetectionKey))
+                continue;
+
+            // One row per key is the invariant, but an older file can hold two: keep the newest.
+            if (!index.TryGetValue(entry.DetectionKey, out var existing) ||
+                entry.DetectedAtUtc > existing.DetectedAtUtc)
+            {
+                index[entry.DetectionKey] = entry;
+            }
+        }
+
+        return index;
     }
 
     private void QuarantineCorruptFile()
@@ -415,29 +500,150 @@ public class FaceDetectionCache
         }
     }
 
-    private void PruneUnlocked(List<FaceDetectionEntry> entries)
+    private void RemoveWhereUnlocked(Func<FaceDetectionEntry, bool> predicate)
     {
-        if (_maxEntries <= 0 || entries.Count <= _maxEntries)
+        if (_entries == null)
+            return;
+
+        var keys = new List<string>();
+        foreach (var pair in _entries)
+        {
+            if (predicate(pair.Value))
+                keys.Add(pair.Key);
+        }
+
+        foreach (var key in keys)
+            _entries.Remove(key);
+    }
+
+    private void PruneUnlocked()
+    {
+        if (_entries == null || _maxEntries <= 0 || _entries.Count <= _maxEntries)
             return;
 
         // Newest first, so the least recently detected entries fall off first.
-        var keep = entries
+        var keep = _entries.Values
             .OrderByDescending(e => e.DetectedAtUtc)
             .Take(_maxEntries)
             .ToList();
 
-        entries.Clear();
-        entries.AddRange(keep);
+        var pruned = new Dictionary<string, FaceDetectionEntry>(keep.Count, StringComparer.Ordinal);
+        foreach (var entry in keep)
+            pruned[entry.DetectionKey] = entry;
+
+        _entries = pruned;
     }
 
-    private async Task SaveUnlockedAsync(List<FaceDetectionEntry> entries)
+    /// <summary>
+    /// Regroups the entries by the caller's detection key. The composed key ends with
+    /// "|{width}x{height}|{model}", which is reproducible from the entry itself, so the caller's
+    /// key is the remainder before that suffix.
+    /// </summary>
+    private void RebuildCallerKeyIndexUnlocked()
+    {
+        var index = new Dictionary<string, List<FaceDetectionEntry>>(StringComparer.Ordinal);
+
+        if (_entries != null)
+        {
+            foreach (var entry in _entries.Values)
+            {
+                var callerKey = GetCallerKey(entry);
+                if (callerKey.Length == 0)
+                    continue;
+
+                if (!index.TryGetValue(callerKey, out var variants))
+                {
+                    variants = new List<FaceDetectionEntry>(1);
+                    index[callerKey] = variants;
+                }
+
+                variants.Add(entry);
+            }
+        }
+
+        _entriesByCallerKey = index;
+    }
+
+    private static string GetCallerKey(FaceDetectionEntry entry)
+    {
+        if (string.IsNullOrEmpty(entry.DetectionKey))
+            return string.Empty;
+
+        var suffix = $"|{entry.ImageWidth}x{entry.ImageHeight}|{entry.ModelVersion}";
+        if (entry.DetectionKey.Length <= suffix.Length ||
+            !entry.DetectionKey.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        return entry.DetectionKey.Substring(0, entry.DetectionKey.Length - suffix.Length);
+    }
+
+    /// <summary>Arms the one debounce timer. A second store inside the window joins it.</summary>
+    private void ScheduleSaveLocked()
+    {
+        if (_pendingSave != null)
+            return;
+
+        var cts = new CancellationTokenSource();
+        _pendingSave = cts;
+
+        // Not awaited on purpose: the store that scheduled it must not wait five seconds for a save
+        // whose whole point is not to run yet. FlushAfterDebounceAsync disposes the source.
+        _ = FlushAfterDebounceAsync(cts);
+    }
+
+    private async Task FlushAfterDebounceAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(SaveDebounce, cts.Token).ConfigureAwait(false);
+            await FlushAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by an immediate save or a clear.
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Failed to flush face detection cache");
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private void CancelPendingSaveLocked()
+    {
+        var pending = _pendingSave;
+        _pendingSave = null;
+        pending?.Cancel();
+    }
+
+    /// <summary>Writes the cache if it holds unsaved work. The caller holds the gate.</summary>
+    private async Task FlushLockedAsync()
+    {
+        CancelPendingSaveLocked();
+
+        if (!_dirty)
+            return;
+
+        if (await SaveUnlockedAsync().ConfigureAwait(false))
+        {
+            _dirty = false;
+            _lastSaveUtc = DateTime.UtcNow;
+        }
+    }
+
+    private async Task<bool> SaveUnlockedAsync()
     {
         // A read failure that was not corruption left data nobody could read. Saving now would
         // replace it with only what this session knows, so writes wait for a successful reload.
         if (_loadFailed)
         {
             _logger?.LogWarning("Skipping face detection cache save — the previous read failed and the file was not overwritten");
-            return;
+            return false;
         }
 
         try
@@ -446,6 +652,8 @@ public class FaceDetectionCache
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
+            var entries = _entries?.Values.OrderBy(e => e.DetectedAtUtc).ToList()
+                ?? new List<FaceDetectionEntry>();
             var json = JsonSerializer.Serialize(entries, JsonOptions);
             var tmpPath = _filePath + ".tmp";
 
@@ -463,10 +671,13 @@ public class FaceDetectionCache
                 // File.Replace can fail on some filesystems; an overwriting move still lands.
                 File.Move(tmpPath, _filePath, overwrite: true);
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             _logger?.LogError(ex, "Failed to write face detection cache");
+            return false;
         }
     }
 }

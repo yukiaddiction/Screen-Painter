@@ -24,7 +24,23 @@ public class WallpaperSettings
 
 public class ForegroundServiceSettings
 {
+    /// <summary>
+    /// Cadence of the timer-trigger evaluation, in seconds. One loop iteration evaluates each
+    /// trigger once, so this is how often a due timer collection is looked at.
+    /// </summary>
     public int PollingIntervalSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// Cadence of the OnVisible check, in seconds. It is a backstop only — the home-key and
+    /// screen-event receivers fire immediately — so it can be looser than the timer cadence.
+    /// </summary>
+    public int OnVisiblePollingIntervalSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Cadence when only an event-driven trigger (ScreenAwake) is enabled, in seconds. Nothing in
+    /// that case needs a frequent check, so the loop can idle instead of polling every few seconds.
+    /// </summary>
+    public int IdlePollingIntervalSeconds { get; set; } = 30;
 }
 
 public class HttpSettings

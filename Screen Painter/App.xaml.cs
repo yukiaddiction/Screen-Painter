@@ -30,6 +30,11 @@ namespace Screen_Painter
         {
             var window = new Window(new AppShell());
 
+            // The face-detection cache coalesces its writes, so a detection learned in the last few
+            // seconds before Android stops the process would otherwise be thrown away and paid for
+            // again on the next rotation.
+            window.Stopped += (_, _) => _ = FlushFaceDetectionCacheAsync();
+
 #if WINDOWS
             // Screen Painter ships on phones only. The Windows target exists so the shared XAML
             // can be built and reviewed on a development machine, so its window is pinned to a
@@ -39,6 +44,20 @@ namespace Screen_Painter
 #endif
 
             return window;
+        }
+
+        private static async System.Threading.Tasks.Task FlushFaceDetectionCacheAsync()
+        {
+            try
+            {
+                var cache = ServiceAccessor.GetService<Services.Imaging.FaceDetectionCache>();
+                if (cache != null)
+                    await cache.FlushAsync();
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Face detection cache flush failed]: {ex.Message}");
+            }
         }
     }
 }

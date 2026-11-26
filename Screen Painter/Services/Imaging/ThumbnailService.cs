@@ -30,6 +30,13 @@ public class ThumbnailService : IThumbnailService
     private readonly SemaphoreSlim _jobLimiter;
     private readonly Dictionary<string, DateTime> _lastSizeChecks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan SizeCheckInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// How stale a cache file's timestamp may get before a hit rewrites it. Eviction orders by that
+    /// timestamp, so it is the cache's recency clock; rewriting it on every tile would turn a scroll
+    /// into hundreds of metadata writes, and one write a minute is enough to keep the order honest.
+    /// </summary>
+    private static readonly TimeSpan CacheTouchInterval = TimeSpan.FromMinutes(1);
     private readonly object _sizeCheckLock = new();
 
     private const string ThumbsDirName = "thumbs";
@@ -82,7 +89,11 @@ public class ThumbnailService : IThumbnailService
             return null;
 
         var path = GetCachePath(ThumbsDirName, folder, identifier);
-        return File.Exists(path) ? path : null;
+        if (!File.Exists(path))
+            return null;
+
+        TouchCacheFile(path);
+        return path;
     }
 
     public void InvalidateThumbnail(FolderSource folder, string identifier)
@@ -221,7 +232,10 @@ public class ThumbnailService : IThumbnailService
 
         var destPath = GetCachePath(dirName, folder, identifier);
         if (File.Exists(destPath))
+        {
+            TouchCacheFile(destPath);
             return destPath;
+        }
 
         await _jobLimiter.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -229,7 +243,10 @@ public class ThumbnailService : IThumbnailService
             ct.ThrowIfCancellationRequested();
 
             if (File.Exists(destPath))
+            {
+                TouchCacheFile(destPath);
                 return destPath;
+            }
 
             var provider = _storageProviders.FirstOrDefault(p => p.SupportedType == folder.Type);
             if (provider == null)
@@ -365,6 +382,26 @@ public class ThumbnailService : IThumbnailService
         _ = Task.Run(() => EnforceCacheLimit(dirName, limitBytes));
     }
 
+    /// <summary>
+    /// Marks a cache file as just used. Eviction reads this timestamp to decide what is cold, and
+    /// without a touch on a hit it would only know how long ago each file was <i>created</i> — so a
+    /// thumbnail shown on every scroll was evicted long before ones nobody had opened.
+    /// </summary>
+    private static void TouchCacheFile(string path)
+    {
+        try
+        {
+            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < CacheTouchInterval)
+                return;
+
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+        }
+        catch
+        {
+            // A cache hit must not fail because its recency stamp could not be refreshed.
+        }
+    }
+
     private void EnforceCacheLimit(string dirName, long limitBytes)
     {
         try
@@ -383,7 +420,10 @@ public class ThumbnailService : IThumbnailService
             if (totalSize <= limitBytes)
                 return;
 
-            allFiles.Sort((a, b) => a.CreationTime.CompareTo(b.CreationTime));
+            // Oldest first by recency, not by creation: a thumbnail that is still being served (its
+            // timestamp is refreshed on every hit) must outlive one that was generated once and
+            // never looked at again. Creation order kept the newest files forever, however cold.
+            allFiles.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
             int evicted = 0;
             foreach (var file in allFiles)
             {

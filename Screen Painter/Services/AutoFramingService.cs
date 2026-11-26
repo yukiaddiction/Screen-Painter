@@ -91,7 +91,7 @@ public class AutoFramingService : IAutoFramingService
         //
         // A picture whose dimensions cannot be read falls through to detection, which is always
         // safe — this gate only ever skips work, it never decides placement.
-        if (ShouldKeepUnframed(imagePath, surface))
+        if (await ShouldKeepUnframedAsync(imagePath, surface).ConfigureAwait(false))
             return config;
 
         try
@@ -142,12 +142,21 @@ public class AutoFramingService : IAutoFramingService
     /// exactly as it is. Reads only the file header — no decode, no inference — and reports
     /// <c>false</c> whenever the dimensions cannot be established, so an unreadable file is
     /// analysed rather than silently left alone.
+    ///
+    /// <para>
+    /// The header read is file I/O, and this runs before the first await on an apply the user
+    /// started from the UI, so it is pushed onto a worker thread: reading a large image header on
+    /// the UI thread was one of the stalls the apply path had.
+    /// </para>
     /// </summary>
-    private bool ShouldKeepUnframed(string imagePath, (int width, int height) surface)
+    private async Task<bool> ShouldKeepUnframedAsync(string imagePath, (int width, int height) surface)
     {
         try
         {
-            var source = _thumbnailService.GetImageDimensions(imagePath);
+            var source = await Task
+                .Run(() => _thumbnailService.GetImageDimensions(imagePath))
+                .ConfigureAwait(false);
+
             if (source == null)
                 return false;
 

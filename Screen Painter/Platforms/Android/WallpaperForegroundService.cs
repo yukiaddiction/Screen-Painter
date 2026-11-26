@@ -43,6 +43,9 @@ public class WallpaperForegroundService : Service
     private DateTime _lastNoActiveCollectionsLog = DateTime.MinValue;
     private DateTime _lastIntervalWaitingLog = DateTime.MinValue;
     private volatile bool _onHomeScreen;
+    // Whether the screen is on and unlocked. ScreenAwakeReceiver reports only ScreenOff and
+    // UserPresent (screen on + unlocked), which is exactly the state the OnVisible poll needs.
+    private volatile bool _screenOn = true;
     private HashSet<string>? _launcherPackages;
     private int _onVisibleCheckInProgress;
 
@@ -143,7 +146,11 @@ public class WallpaperForegroundService : Service
                 _timerCts = new CancellationTokenSource();
                 loopToken = _timerCts.Token;
             }
-            _ = RunBackgroundTimerLoopAsync(loopToken);
+
+            // The loop's first collection read and every trigger evaluation happen here; running
+            // it from a thread-pool thread keeps that work off the main thread that delivered this
+            // OnStartCommand (startService / boot / alarm).
+            _ = Task.Run(() => RunBackgroundTimerLoopAsync(loopToken));
 
             AlarmReceiver.Schedule(this);
 
@@ -209,87 +216,80 @@ public class WallpaperForegroundService : Service
     private async Task RunBackgroundTimerLoopAsync(CancellationToken token)
     {
         int tickCount = 0;
+        long elapsedSeconds = 0;
+
         while (!token.IsCancellationRequested)
         {
+            // One snapshot of the collection list drives the whole cycle. The polling plan, the
+            // timer evaluation and the OnVisible evaluation each used to read it again from storage.
+            var collections = await GetCollectionsSnapshotAsync();
+            if (collections == null)
+            {
+                // The scheduler is unavailable or the read failed. Retry at the default cadence:
+                // stopping would leave a service the watchdog alarm cannot restart.
+                if (!await WaitForNextCycleAsync(GetCycleCadence().TimerSeconds, token))
+                    break;
+
+                continue;
+            }
+
             // Determine what the service actually needs to do this cycle. When no
             // collection is enabled, stop the service and let the watchdog alarm
             // re-check later instead of polling every few seconds 24/7.
-            var plan = await GetPollingPlanAsync();
-            if (plan is { HasEnabled: false })
+            var plan = PlanPolling(collections);
+            if (!plan.HasEnabled)
             {
                 GetLogger().LogInformation("No enabled collections — stopping foreground service; watchdog will restart when enabled");
                 StopSelf();
                 return;
             }
 
-            // Adaptive cadence: timer collections want a responsive poll, OnVisible
-            // wants a moderately frequent UsageStats check, and screen-awake-only
-            // collections are driven by broadcast receivers so they can poll slowly.
-            int delaySeconds = plan switch
-            {
-                null => AppConstants.ForegroundServicePollingIntervalSeconds / 2,
-                _ when plan.HasTimer => AppConstants.ForegroundServicePollingIntervalSeconds / 2,
-                _ when plan.HasOnVisible => 15,
-                _ => 30
-            };
+            int delaySeconds = GetCycleDelaySeconds(plan);
 
             try
             {
-                await EvaluateTimerRotationsAsync();
+                await EvaluateTimerRotationsAsync(collections);
             }
             catch (Exception ex)
             {
                 GetLogger().LogError(ex, "Timer loop error");
             }
 
-            // OnVisible check runs at half the timer interval for faster response
-            try
+            // OnVisible detects the home-screen ↔ app transition in UsageStats. It is only
+            // meaningful while the screen is on and unlocked (the evaluation itself checks the
+            // keyguard), and it is pointless when no collection uses the trigger, so both cases
+            // skip the scan entirely instead of running it twice per cycle.
+            if (plan.HasOnVisible && _screenOn)
             {
-                await EvaluateOnVisibleHomeTriggerAsync();
-            }
-            catch (Exception ex)
-            {
-                GetLogger().LogError(ex, "OnVisible home trigger error");
+                try
+                {
+                    await EvaluateOnVisibleHomeTriggerAsync(collections);
+                }
+                catch (Exception ex)
+                {
+                    GetLogger().LogError(ex, "OnVisible home trigger error");
+                }
             }
 
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
-            }
-            catch (TaskCanceledException)
-            {
+            if (!await WaitForNextCycleAsync(delaySeconds, token))
                 break;
-            }
-
-            try
-            {
-                await EvaluateOnVisibleHomeTriggerAsync();
-            }
-            catch (Exception ex)
-            {
-                GetLogger().LogError(ex, "OnVisible home trigger error");
-            }
-
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(delaySeconds), token);
-            }
-            catch (TaskCanceledException)
-            {
-                break;
-            }
 
             tickCount++;
+            elapsedSeconds += delaySeconds;
             if (tickCount % 60 == 0)
             {
                 GetLogger().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} total rotations",
-                    tickCount * delaySeconds * 2 / 60,
+                    elapsedSeconds / 60,
                     Gate.Count);
             }
         }
     }
 
-    private async Task<PollingPlan?> GetPollingPlanAsync()
+    /// <summary>
+    /// The collection list the whole cycle works from. <c>null</c> means the scheduler could not
+    /// provide one (service not resolved, or the read failed) and the cycle should be retried.
+    /// </summary>
+    private static async Task<List<WallpaperCollection>?> GetCollectionsSnapshotAsync()
     {
         var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
         if (scheduler == null)
@@ -297,17 +297,7 @@ public class WallpaperForegroundService : Service
 
         try
         {
-            var collections = await scheduler.GetAllCollectionsAsync();
-            var hasEnabled = collections.Any(c => c.IsEnabled);
-
-            // Bound the rotation-gate dictionary to collections that still exist.
-            Gate.PruneToValidIds(collections.Select(c => c.Id));
-
-            _lastKnownActive = hasEnabled;
-            return new PollingPlan(
-                HasEnabled: hasEnabled,
-                HasTimer: collections.Any(c => c.IsEnabled && c.IsTimerEnabled),
-                HasOnVisible: collections.Any(c => c.IsEnabled && c.OnVisibleMode != OnVisibleMode.None));
+            return await scheduler.GetAllCollectionsAsync();
         }
         catch
         {
@@ -315,9 +305,75 @@ public class WallpaperForegroundService : Service
         }
     }
 
+    private PollingPlan PlanPolling(List<WallpaperCollection> collections)
+    {
+        var hasEnabled = collections.Any(c => c.IsEnabled);
+
+        // Bound the rotation-gate dictionary to collections that still exist.
+        Gate.PruneToValidIds(collections.Select(c => c.Id));
+
+        _lastKnownActive = hasEnabled;
+        return new PollingPlan(
+            HasEnabled: hasEnabled,
+            HasTimer: collections.Any(c => c.IsEnabled && c.IsTimerEnabled),
+            HasOnVisible: collections.Any(c => c.IsEnabled && c.OnVisibleMode != OnVisibleMode.None));
+    }
+
     private sealed record PollingPlan(bool HasEnabled, bool HasTimer, bool HasOnVisible);
 
-    private async Task EvaluateTimerRotationsAsync()
+    /// <summary>Shipped cadences, used when the settings object is unavailable or a value is invalid.</summary>
+    private static readonly ForegroundServiceSettings FallbackForegroundServiceSettings = new();
+
+    /// <summary>
+    /// The three loop cadences from the ForegroundService settings. A missing or non-positive
+    /// configured value falls back to its shipped default, so a bad appsettings entry cannot turn
+    /// the loop into a busy spin.
+    /// </summary>
+    private static (int TimerSeconds, int OnVisibleSeconds, int IdleSeconds) GetCycleCadence()
+    {
+        var settings = ServiceAccessor.GetService<AppSettings>()?.ForegroundService ?? FallbackForegroundServiceSettings;
+        var fallback = FallbackForegroundServiceSettings;
+
+        return (
+            settings.PollingIntervalSeconds > 0 ? settings.PollingIntervalSeconds : fallback.PollingIntervalSeconds,
+            settings.OnVisiblePollingIntervalSeconds > 0 ? settings.OnVisiblePollingIntervalSeconds : fallback.OnVisiblePollingIntervalSeconds,
+            settings.IdlePollingIntervalSeconds > 0 ? settings.IdlePollingIntervalSeconds : fallback.IdlePollingIntervalSeconds);
+    }
+
+    /// <summary>
+    /// How long the next cycle waits. When more than one trigger needs checking, the shorter
+    /// configured cadence drives the cycle: both checks share the snapshot the cycle already has,
+    /// so the second one costs nothing extra.
+    /// </summary>
+    private static int GetCycleDelaySeconds(PollingPlan plan)
+    {
+        var cadence = GetCycleCadence();
+
+        if (plan.HasTimer && plan.HasOnVisible)
+            return Math.Min(cadence.TimerSeconds, cadence.OnVisibleSeconds);
+        if (plan.HasTimer)
+            return cadence.TimerSeconds;
+        if (plan.HasOnVisible)
+            return cadence.OnVisibleSeconds;
+
+        return cadence.IdleSeconds;
+    }
+
+    /// <summary>Waits for the next cycle. Returns false when the loop was cancelled.</summary>
+    private static async Task<bool> WaitForNextCycleAsync(int delaySeconds, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, delaySeconds)), token);
+            return true;
+        }
+        catch (TaskCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private async Task EvaluateTimerRotationsAsync(List<WallpaperCollection> collections)
     {
         if (Interlocked.Exchange(ref _evaluationInProgress, 1) == 1)
         {
@@ -337,9 +393,7 @@ public class WallpaperForegroundService : Service
         try
         {
             var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
-            var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
-
-            if (rotationService == null || scheduler == null)
+            if (rotationService == null)
             {
                 log.LogWarning("Timer eval skipped — services not available");
                 return;
@@ -347,7 +401,6 @@ public class WallpaperForegroundService : Service
 
             bool isKeyguardLocked = IsKeyguardLocked();
 
-            var collections = await scheduler.GetAllCollectionsAsync();
             var activeTimerCollections = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
 
             if (!activeTimerCollections.Any())
@@ -541,7 +594,7 @@ public class WallpaperForegroundService : Service
         return latest;
     }
 
-    private async Task EvaluateOnVisibleHomeTriggerAsync()
+    private async Task EvaluateOnVisibleHomeTriggerAsync(List<WallpaperCollection> collections)
     {
         if (Interlocked.Exchange(ref _onVisibleCheckInProgress, 1) == 1)
             return;
@@ -552,10 +605,6 @@ public class WallpaperForegroundService : Service
             if (IsKeyguardLocked())
                 return;
 
-            var collectionScheduler = ServiceAccessor.GetService<ICollectionScheduler>();
-            if (collectionScheduler == null) return;
-
-            var collections = await collectionScheduler.GetAllCollectionsAsync();
             bool hasReveal = collections.Any(c => c.IsEnabled && c.OnVisibleMode == OnVisibleMode.Reveal);
             bool hasHide = collections.Any(c => c.IsEnabled && c.OnVisibleMode == OnVisibleMode.Hide);
 
@@ -762,6 +811,7 @@ public class WallpaperForegroundService : Service
         // service could keep believing the opposite screen state. The queue keeps only the newest
         // pending state, which is the only one that still describes reality by the time it runs.
         _onHomeScreen = !isScreenOff;
+        _screenOn = !isScreenOff;
 
         if (!_lastKnownActive)
         {

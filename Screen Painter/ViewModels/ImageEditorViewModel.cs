@@ -149,16 +149,48 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         Scale = Math.Clamp(_pinchRunningScale, ScaleMinimum, 3.0);
     }
 
+    /// <summary>
+    /// Recomputes the ghost overlay's geometry for the current preview. Reading the picture header
+    /// is file I/O, and it used to run straight from the <see cref="PreviewImageSource"/> setter —
+    /// i.e. on the UI thread, once per preview swap (thumbnail, then high-res). It now runs off the
+    /// UI thread and is applied back on it, so the overlay appears a moment after the preview.
+    /// </summary>
     private void UpdateGhostMetrics()
+    {
+        var source = _previewImageSource;
+        if (string.IsNullOrEmpty(source))
+        {
+            ApplyGhostMetrics(null);
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            var dims = _thumbnailService.GetImageDimensions(source);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                try
+                {
+                    // A newer preview may have replaced this one while the header was being read.
+                    if (!string.Equals(source, _previewImageSource, StringComparison.Ordinal))
+                        return;
+
+                    ApplyGhostMetrics(dims);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Activity destroyed — safe to ignore
+                }
+            });
+        });
+    }
+
+    private void ApplyGhostMetrics((int Width, int Height)? dims)
     {
         _ghostBaseWidth = 0;
         _ghostBaseHeight = 0;
         _imageWidthPx = 0;
         _imageHeightPx = 0;
-
-        var dims = string.IsNullOrEmpty(_previewImageSource)
-            ? null
-            : _thumbnailService.GetImageDimensions(_previewImageSource);
 
         if (dims is { Width: > 0, Height: > 0 })
         {

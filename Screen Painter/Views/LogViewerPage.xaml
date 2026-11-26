@@ -25,18 +25,34 @@
                     CornerRadius="8" HeightRequest="{StaticResource SmallButtonHeight}" Padding="14,0" FontSize="13" />
         </HorizontalStackLayout>
 
-        <!-- Mode Toggle Button -->
-        <Button Grid.Row="1" Text="{Binding ModeLabel}" Command="{Binding ToggleModeCommand}"
+        <!-- Older Lines: one page at a time instead of loading the whole log up front -->
+        <Button Grid.Row="1" Text="{Binding OlderLinesLabel}" Command="{Binding LoadOlderCommand}"
+                IsVisible="{Binding ShouldShowOlder}"
                 Margin="16,6,16,8" HeightRequest="{StaticResource SmallButtonHeight}" FontSize="12" CornerRadius="6"
                 BackgroundColor="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}"
                 TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
 
-        <!-- Log Content -->
-        <ScrollView Grid.Row="2" Padding="16,0,16,16">
-            <Label Text="{Binding LogContent}" FontFamily="OpenSansRegular" FontSize="11"
-                   TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}"
-                   BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}"
-                   Padding="14" LineBreakMode="WordWrap" />
-        </ScrollView>
+        <!--
+          Virtualised log lines. The whole log used to sit in one Label inside a ScrollView, so
+          opening the viewer measure-and-rendered every line at once.
+        -->
+        <CollectionView Grid.Row="2" ItemsSource="{Binding Lines}" SelectionMode="None"
+                        Margin="16,0,16,16"
+                        BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}">
+            <CollectionView.EmptyView>
+                <Label Text="No logs recorded yet." FontSize="12" Padding="14"
+                       HorizontalTextAlignment="Center"
+                       HorizontalOptions="Center" VerticalOptions="Center"
+                       TextColor="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
+            </CollectionView.EmptyView>
+
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <Label Text="{Binding .}" FontFamily="OpenSansRegular" FontSize="11"
+                           TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}"
+                           Padding="12,3" LineBreakMode="WordWrap" />
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
     </Grid>
 </ContentPage>
