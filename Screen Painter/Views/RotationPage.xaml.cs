@@ -6,11 +6,6 @@ using Screen_Painter.ViewModels;
 
 namespace Screen_Painter.Views;
 
-/// <summary>
-/// Rotation tab root: one dense row per collection showing what will run and when, with the
-/// enable switch and an overflow menu for the actions that would otherwise clutter the row.
-/// Tapping a row opens that collection's rotation configuration.
-/// </summary>
 public partial class RotationPage : ContentPage
 {
     private readonly CollectionsViewModel _viewModel;
@@ -22,8 +17,7 @@ public partial class RotationPage : ContentPage
         _viewModel = viewModel;
         _viewModel.CollectionsChanged += OnCollectionsChanged;
 
-        // This tab shows scheduling state, not pictures. Clearing the flag stops the collage
-        // scan running a second time for the same collections the Browse tab already loaded.
+        // This tab shows schedule state only; skip the collage scan Browse already ran.
         _viewModel.LoadPreviewImages = false;
 
         BindingContext = viewModel;
@@ -62,8 +56,7 @@ public partial class RotationPage : ContentPage
         {
             if (sender is Switch switchControl && switchControl.BindingContext is WallpaperCollection collection)
             {
-                // The view model decides whether this is a real change or the OneWay binding
-                // echoing the item's current state; the page only forwards the event.
+                // The view model filters out the OneWay binding echoing the item's current state.
                 await _viewModel.ToggleCollectionFromSwitchAsync(collection, e.Value);
             }
         }
@@ -88,11 +81,6 @@ public partial class RotationPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// The overflow sheet, the delete confirmation and the action each entry maps to all live in
-    /// <see cref="CollectionsViewModel.ShowCollectionActionsCommand"/>; the page only forwards the
-    /// tap so it and the view model cannot disagree about what the menu does.
-    /// </summary>
     private void OnRowMoreClicked(object sender, EventArgs e)
     {
         try
@@ -109,15 +97,9 @@ public partial class RotationPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// Browse caches its list, so a collection removed by the view model has to mark that cache
-    /// stale. Keeping the signal an event keeps the page-name knowledge out of the view model.
-    /// </summary>
+    /// <summary>Signalled via an event so the view model never needs to know about Browse's page cache.</summary>
     private void OnCollectionsChanged(object? sender, EventArgs e) => CollectionsPage.MarkCollectionsDirty();
 
-    /// <summary>
-    /// Creating a collection navigates straight into it, so Browse is stale by the time it shows
-    /// again. The command binding still does the work; this only records the change.
-    /// </summary>
+    /// <summary>Creating navigates straight into the new collection, so Browse is stale on return; the command does the work.</summary>
     private void OnAddCollectionClicked(object sender, EventArgs e) => CollectionsPage.MarkCollectionsDirty();
 }

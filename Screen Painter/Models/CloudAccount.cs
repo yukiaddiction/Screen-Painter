@@ -5,10 +5,6 @@ namespace Screen_Painter.Models;
 
 public class CloudAccount : CredentialedEntity, IEquatable<CloudAccount>
 {
-    // The shared fields are deliberately not redeclared here with `new`: CredentialedEntity already
-    // carries the [JsonPropertyName] attributes, so a redeclaration only duplicated the on-disk
-    // contract and hid the base members for nothing.
-
     [JsonPropertyName("serverUrl")]
     public string ServerUrl { get; set; } = string.Empty;
 

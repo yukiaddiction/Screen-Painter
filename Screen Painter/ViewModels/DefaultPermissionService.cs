@@ -9,25 +9,13 @@ using Microsoft.Maui.Controls;
 namespace Screen_Painter.ViewModels;
 
 /// <summary>
-/// Default <see cref="IPermissionService"/>. Android is the only target that rotates wallpapers, so
-/// the Android-only settings screens (battery optimisation, exact alarms, usage access) still live
-/// behind <c>#if ANDROID</c> here. They belong in a <c>Platforms/Android</c> implementation once
-/// <c>MauiProgram</c> binds <see cref="IPermissionService"/> to one; this class is the shared
-/// default until then.
-///
-/// <para>
-/// Local folders are read through the Storage Access Framework, which grants access per selected
-/// folder from the system picker. The walkthrough therefore no longer asks for storage or all-files
-/// access: neither is needed by the folder model, and the collection editor re-picks legacy paths.
-/// </para>
+/// Default <see cref="IPermissionService"/>; the Android settings screens live behind
+/// <c>#if ANDROID</c>. Storage is not requested up front because SAF grants access per picked folder.
 /// </summary>
 public sealed class DefaultPermissionService : IPermissionService
 {
     private const int Completed = 1;
 
-    // One walkthrough per app session: the view models are transient, so an instance flag
-    // re-prompted on every Browse/Rotation appearance. The gate also stops two pages that appear
-    // together from opening the same dialogs twice.
     private static readonly SemaphoreSlim PromptGate = new(1, 1);
     private static int _promptFlowCompleted;
 
@@ -38,6 +26,10 @@ public sealed class DefaultPermissionService : IPermissionService
         _dialogs = dialogs ?? new ShellDialogService();
     }
 
+    /// <summary>
+    /// Static gate and flag make this once per process: view models are transient, and two pages
+    /// appearing together must not open the same dialogs twice.
+    /// </summary>
     public async Task EnsureRequiredPermissionsAsync()
     {
         if (Volatile.Read(ref _promptFlowCompleted) == Completed)
@@ -59,8 +51,7 @@ public sealed class DefaultPermissionService : IPermissionService
             }
             finally
             {
-                // The flow is one shot even when the user declines or a system screen never
-                // reports back: otherwise every collection load re-opened the same prompts.
+                // Mark done even on decline or failure, or every collection load re-prompts.
                 Volatile.Write(ref _promptFlowCompleted, Completed);
             }
         }
@@ -92,7 +83,6 @@ public sealed class DefaultPermissionService : IPermissionService
             if (!StartBatteryOptimizationSettings(context))
                 return new BatteryExemptionResult(BatteryExemptionOutcome.Failed, "The battery settings screen could not be opened.");
 
-            // Whether the exemption was granted can only be read once the user is back in the app.
             await WaitForAppResumeAsync();
 
             return IsBatteryOptimizationExempt()
@@ -122,9 +112,6 @@ public sealed class DefaultPermissionService : IPermissionService
 #if ANDROID
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
-            // MAUI's Permissions.Photos carries no Android manifest permission in this version, so
-            // the exact READ_MEDIA_IMAGES request is declared here. It is only used by the legacy
-            // absolute-path fallback, never by a SAF folder.
             var status = await Permissions.CheckStatusAsync<ReadMediaImagesPermission>();
             if (status != PermissionStatus.Granted)
                 await Permissions.RequestAsync<ReadMediaImagesPermission>();
@@ -141,6 +128,10 @@ public sealed class DefaultPermissionService : IPermissionService
     }
 
 #if ANDROID
+    /// <summary>
+    /// Declares READ_MEDIA_IMAGES directly because MAUI's Permissions.Photos maps to no Android
+    /// manifest permission in this version.
+    /// </summary>
     [System.Runtime.Versioning.SupportedOSPlatform("android33.0")]
     private sealed class ReadMediaImagesPermission : Permissions.BasePlatformPermission
     {
@@ -177,7 +168,6 @@ public sealed class DefaultPermissionService : IPermissionService
         {
             await WaitForAppResumeAsync();
 
-            // Re-read after resume: the intent only opens the screen, the user is what grants it.
             if (!powerManager.IsIgnoringBatteryOptimizations(packageName))
                 Debug.WriteLine("[Permission] Battery optimization exemption is still not granted.");
         }
@@ -315,8 +305,8 @@ public sealed class DefaultPermissionService : IPermissionService
     }
 
     /// <summary>
-    /// Completes once the app window is resumed after a system settings screen, so the prompt flow
-    /// never advances while Screen Painter is not the app in front.
+    /// Completes when the window resumes after a system settings screen; a grant can only be
+    /// re-checked once the user is back, and the next prompt must not open behind that screen.
     /// </summary>
     private static Task WaitForAppResumeAsync()
     {
@@ -337,6 +327,10 @@ public sealed class DefaultPermissionService : IPermissionService
     }
 
 #if ANDROID
+    /// <summary>
+    /// Tries the direct per-app exemption dialog, falling back to the general battery optimisation
+    /// list when launching the dialog fails (some OEMs block that intent).
+    /// </summary>
     private static bool StartBatteryOptimizationSettings(global::Android.Content.Context context)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(23))

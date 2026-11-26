@@ -4,13 +4,10 @@ using System.Collections.Generic;
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// Uniform random selection over an already-materialised list. Both Apply paths draw one picture
-/// from a list they just built; keeping the draw here means the two paths cannot drift into
-/// different selection rules (for example a modulo over ticks, which biases low indexes).
+/// Shared uniform draw so both Apply paths use the same selection rule (no biased modulo-over-ticks picks).
 /// </summary>
 public static class RandomImagePicker
 {
-    /// <summary>Returns one element uniformly at random. The list must not be empty.</summary>
     public static T Pick<T>(IReadOnlyList<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);

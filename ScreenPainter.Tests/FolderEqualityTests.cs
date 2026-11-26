@@ -77,8 +77,7 @@ public class FolderEqualityTests
     [Fact]
     public void FolderSource_MixedCaseIds_HaveSameHashCode()
     {
-        // Equals is OrdinalIgnoreCase; GetHashCode must agree or HashSet/Dictionary
-        // break the equality contract (two Equal items would hash differently).
+        // Equals ignores case, so GetHashCode must too or hashed collections treat equal items as distinct.
         var a = new FolderSource { Id = "ABC" };
         var b = new FolderSource { Id = "abc" };
 

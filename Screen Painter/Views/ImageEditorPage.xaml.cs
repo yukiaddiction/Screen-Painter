@@ -41,10 +41,6 @@ public partial class ImageEditorPage : BaseContentPage
 
     private async void OnBackClicked(object sender, EventArgs e) => await GoBackAsync("ImageEditor");
 
-    /// <summary>
-    /// Dropping the per-image framing hands this picture back to the collection default, so the
-    /// hand-placed framing the user may have spent time on is discarded only after a confirmation.
-    /// </summary>
     private async void OnRemoveOverrideClicked(object sender, EventArgs e)
     {
         try

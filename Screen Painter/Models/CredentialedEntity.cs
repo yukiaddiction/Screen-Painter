@@ -3,13 +3,12 @@ using System.Text.Json.Serialization;
 
 namespace Screen_Painter.Models;
 
+/// <summary>
+/// Shared persisted fields; subclasses must not redeclare them with <c>new</c>. Id is init-only
+/// because subclasses use it as their equality and hash key.
+/// </summary>
 public abstract class CredentialedEntity
 {
-    /// <summary>
-    /// The identity is immutable after construction on purpose: both entity types use it as their
-    /// hash key and as the key for set membership, so a setter would let a live object change its own
-    /// hash bucket. Object initializers and the JSON deserializer still set it.
-    /// </summary>
     [JsonPropertyName("id")]
     public string Id { get; init; } = Guid.NewGuid().ToString();
 

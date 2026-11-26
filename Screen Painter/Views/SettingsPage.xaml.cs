@@ -29,10 +29,6 @@ public partial class SettingsPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// Deleting an account also orphans every collection that resolved its folders through it, so
-    /// the tap is confirmed here before the command runs.
-    /// </summary>
     private async void OnDeleteAccountClicked(object sender, EventArgs e)
     {
         try

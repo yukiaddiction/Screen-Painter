@@ -3,9 +3,8 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// EXIF orientation as arithmetic. The defect: phone cameras store portrait photos as landscape
-/// pixels plus an orientation tag, and the app decoded them without looking at the tag, so
-/// thumbnails, detection and the applied wallpaper all showed the picture on its side.
+/// EXIF orientation rules. Guards against portrait camera photos (landscape pixels plus a rotation tag)
+/// showing on their side in thumbnails, detection and the applied wallpaper.
 /// </summary>
 public class ImageOrientationRulesTests
 {

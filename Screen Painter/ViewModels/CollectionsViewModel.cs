@@ -21,6 +21,10 @@ using Screen_Painter.Services.Wallpaper;
 
 namespace Screen_Painter.ViewModels;
 
+/// <summary>
+/// Shared by the Browse and Rotation tabs. Browse resolves a thumbnail collage per collection;
+/// Rotation clears LoadPreviewImages to skip that folder scan.
+/// </summary>
 public class CollectionsViewModel : BaseViewModel
 {
     private readonly ICollectionScheduler _scheduler;
@@ -33,34 +37,18 @@ public class CollectionsViewModel : BaseViewModel
     private readonly IBackgroundRotationLauncher _rotationLauncher;
     private CancellationTokenSource? _loadCts;
 
-    /// <summary>
-    /// True while the browse page is on screen. Image paths are only assigned to the collection
-    /// tiles while this is set: a path assigned after the Android activity has been destroyed makes
-    /// MAUI's image service queue a decode for a dead activity, which is what filled the log with
-    /// "You cannot start a load for a destroyed activity".
-    /// </summary>
     public bool IsPageVisible { get; set; } = true;
     private readonly SemaphoreSlim _loadSemaphore = new(1, 1);
     private readonly ILogger<CollectionsViewModel> _logger;
 
     private const int PreviewCollageCount = 4;
 
-    /// <summary>
-    /// How long a collection keeps the collage picked for it. Returning to the Browse page inside
-    /// this window reuses the selection instead of re-listing every folder; a changed folder set or
-    /// an expired entry is what makes the tile resolve again.
-    /// </summary>
     private static readonly TimeSpan PreviewCacheLifetime = TimeSpan.FromMinutes(10);
 
     private readonly ConcurrentDictionary<string, PreviewCacheEntry> _previewCache = new(StringComparer.OrdinalIgnoreCase);
 
     public ObservableCollection<WallpaperCollection> Collections { get; } = new();
 
-    /// <summary>
-    /// Whether loading a collection should also resolve its collage preview. The Browse tab wants
-    /// it; the Rotation tab only shows scheduling state and clears this so the two tabs do not
-    /// repeat the same folder scan and thumbnail work.
-    /// </summary>
     public bool LoadPreviewImages { get; set; } = true;
 
     public ICommand LoadCollectionsCommand { get; }
@@ -71,10 +59,6 @@ public class CollectionsViewModel : BaseViewModel
     public ICommand OpenGalleryCommand { get; }
     public ICommand ShowCollectionActionsCommand { get; }
 
-    /// <summary>
-    /// Raised when a collection was removed from the list by a command rather than by the page, so
-    /// a view that caches its list can mark itself stale without the view model knowing about pages.
-    /// </summary>
     public event EventHandler? CollectionsChanged;
 
     public CollectionsViewModel(
@@ -108,11 +92,6 @@ public class CollectionsViewModel : BaseViewModel
         ShowCollectionActionsCommand = new AsyncCommand<WallpaperCollection>(async (c) => await ShowCollectionActionsAsync(c));
     }
 
-    /// <summary>
-    /// The permission walkthrough belongs to <see cref="IPermissionService"/> so it runs once per
-    /// app session instead of once per transient view-model instance, and so this page can ask
-    /// again on every appearance without re-opening the prompts.
-    /// </summary>
     public Task EnsureRequiredPermissionsAsync() => _permissions.EnsureRequiredPermissionsAsync();
 
     public void CancelPreviewLoading()
@@ -120,6 +99,11 @@ public class CollectionsViewModel : BaseViewModel
         _loadCts?.Cancel();
     }
 
+    /// <summary>
+    /// Shows the list at once, then fills collages in the background; overlapping calls are dropped.
+    /// Collage paths are only set while IsPageVisible, since an image assigned after the Android
+    /// activity is destroyed queues a decode for a dead activity.
+    /// </summary>
     public async Task LoadCollectionsAsync()
     {
         if (!await _loadSemaphore.WaitAsync(TimeSpan.Zero))
@@ -149,11 +133,9 @@ public class CollectionsViewModel : BaseViewModel
                     Collections.Add(item);
                 }
 
-                // The list is on screen now; the spinner belongs to the refresh, not to the
-                // preview work that continues below.
+                // The spinner covers the list refresh only, not the preview work that follows.
                 IsRefreshing = false;
 
-                // Cancel any in-flight cloud count tasks from a previous load
                 _loadCts?.Cancel();
                 _loadCts?.Dispose();
                 _loadCts = new CancellationTokenSource();
@@ -187,7 +169,7 @@ public class CollectionsViewModel : BaseViewModel
                                 }
                                 catch (InvalidOperationException)
                                 {
-                                    // Activity destroyed — safe to ignore
+                                    // Activity already destroyed.
                                 }
                             });
                         }
@@ -218,10 +200,7 @@ public class CollectionsViewModel : BaseViewModel
         }
     }
 
-    /// <summary>
-    /// Picks the picture an Apply uses. Unlike the Browse collage this has to stay a full-size
-    /// identifier: a thumbnail chosen here would be applied as a tiny wallpaper.
-    /// </summary>
+    /// <summary>Returns a full-size identifier; a thumbnail here would be applied as a tiny wallpaper.</summary>
     private async Task<string?> ResolveRandomPreviewImageAsync(WallpaperCollection collection, CancellationToken ct = default)
     {
         var candidates = await CollectPreviewCandidatesAsync(collection, ct);
@@ -232,9 +211,8 @@ public class CollectionsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// The four-cell collage shown on a Browse tile. Each cell is a thumbnail rather than the
-    /// original picture, and the chosen list is cached per collection: the tile used to re-list
-    /// every folder on each visit and hand four full-size originals to four small cells.
+    /// Picks up to four random thumbnails for a Browse tile, cached per collection until its folder
+    /// set changes or PreviewCacheLifetime expires, so revisiting Browse doesn't re-list every folder.
     /// </summary>
     private async Task<List<string>> ResolveCollectionPreviewAsync(WallpaperCollection collection, CancellationToken ct = default)
     {
@@ -282,8 +260,8 @@ public class CollectionsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// Every picture the collection can offer right now — local folder contents plus the pictures
-    /// the cache manager already holds — paired with the folder the thumbnail cache keys them by.
+    /// Local folder contents plus already-downloaded cache files, each paired with the folder the
+    /// thumbnail cache keys it by.
     /// </summary>
     private async Task<List<(string Identifier, FolderSource Folder)>> CollectPreviewCandidatesAsync(
         WallpaperCollection collection,
@@ -291,8 +269,7 @@ public class CollectionsViewModel : BaseViewModel
     {
         var candidates = new List<(string Identifier, FolderSource Folder)>();
 
-        // A collection with no folders has nothing to show, whatever the cache directory happens
-        // to hold from an older configuration of it.
+        // Leftover cache files from an older configuration must not show when no folders remain.
         if (collection.Folders == null || !collection.Folders.Any())
             return candidates;
 
@@ -321,9 +298,8 @@ public class CollectionsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// A stand-in folder for the collection's downloaded cache files. The thumbnail cache is keyed
-    /// by folder, and the local provider opens a cache file by its path, so this is all the service
-    /// needs to scale one down like any other local picture.
+    /// Stand-in local folder for the collection's downloaded cache files, so the thumbnail service can
+    /// key and scale them like any other local picture.
     /// </summary>
     private static FolderSource CreateCollectionCacheFolder(WallpaperCollection collection) => new()
     {
@@ -332,10 +308,7 @@ public class CollectionsViewModel : BaseViewModel
         Type = StorageType.Local
     };
 
-    /// <summary>
-    /// Identifies the folder set a collage was chosen from, so adding, removing or repointing a
-    /// folder resolves the tile again instead of serving pictures from the old one.
-    /// </summary>
+    /// <summary>Changes whenever a folder is added, removed or repointed, invalidating the cached collage.</summary>
     private static string BuildFolderSignature(WallpaperCollection collection)
     {
         var folders = collection.Folders ?? new List<FolderSource>();
@@ -421,9 +394,8 @@ public class CollectionsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// Entry point for the rotation row's switch. The switch is bound OneWay to IsEnabled, so
-    /// rebuilding the list re-raises Toggled with the value the item already holds; ignoring those
-    /// echoes is the switch's decision logic and belongs here, not in the page's event handler.
+    /// Ignores the echo Toggled event the OneWay-bound switch raises with its current value when the
+    /// list is rebuilt.
     /// </summary>
     public async Task ToggleCollectionFromSwitchAsync(WallpaperCollection? collection, bool newState)
     {
@@ -444,16 +416,10 @@ public class CollectionsViewModel : BaseViewModel
             Collections.Remove(collection);
         });
 
-        // Browse caches its list; a collection deleted from the Rotation tab must not stay on it.
+        // Browse caches its list; a deletion from the Rotation tab must mark it stale.
         CollectionsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>
-    /// The overflow menu on a rotation row. The sheet, the delete confirmation and the action it
-    /// maps to used to live in RotationPage's code-behind; keeping them here means the page only
-    /// forwards the tap, and the page and its view model cannot disagree about what "Delete
-    /// collection" does.
-    /// </summary>
     private async Task ShowCollectionActionsAsync(WallpaperCollection? collection)
     {
         if (collection == null) return;

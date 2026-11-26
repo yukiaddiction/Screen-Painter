@@ -6,14 +6,9 @@ using Screen_Painter.Models;
 namespace Screen_Painter.Services.Cache;
 
 /// <summary>
-/// A cached wallpaper file together with the stable identity of the image it came from.
-///
-/// <para>
-/// <see cref="FilePath"/> is a throwaway local copy: cloud images are deleted from the cache
-/// directory after every successful apply and re-downloaded later under the same name. Anything
-/// that must persist across applies — such as cached face detections — has to key off
-/// <see cref="DetectionKey"/> instead.
-/// </para>
+/// A cached file plus the stable identity of its image. The file is a throwaway copy (deleted after
+/// each apply, re-downloaded later), so anything persistent such as face detections must key off
+/// <see cref="DetectionKey"/>, which is the remote id for cloud images and the path for local ones.
 /// </summary>
 public class CachedImage
 {
@@ -23,12 +18,8 @@ public class CachedImage
         DetectionKey = detectionKey;
     }
 
-    /// <summary>Local file path of the cached copy, safe to decode from.</summary>
     public string FilePath { get; }
 
-    /// <summary>
-    /// Stable identity: the remote identifier for cloud images, the file path for local ones.
-    /// </summary>
     public string DetectionKey { get; }
 }
 
@@ -37,17 +28,12 @@ public interface ICacheManager
     Task PreCacheCollectionAsync(WallpaperCollection collection, int targetCacheCount = 10);
     Task<string?> PopNextCachedImageAsync(WallpaperCollection collection);
 
-    /// <summary>
-    /// Same selection as <see cref="PopNextCachedImageAsync"/>, but also reports the stable
-    /// detection key so a caller can cache derived analysis across delete-and-redownload cycles.
-    /// </summary>
+    /// <summary>Also reports the stable detection key, so derived analysis survives delete-and-redownload cycles.</summary>
     Task<CachedImage?> PopNextCachedImageInfoAsync(WallpaperCollection collection);
 
     /// <summary>
-    /// Same selection as <see cref="PopNextCachedImageInfoAsync(WallpaperCollection)"/>, but the
-    /// caller supplies the acceptance rule. Candidates the rule rejects are stepped past instead of
-    /// being applied, which is how the same picture is kept from coming back too soon; a predicate
-    /// that accepts everything behaves exactly like the plain overload.
+    /// Candidates the predicate rejects are stepped past; this is how repeat prevention keeps a
+    /// picture from returning too soon. An accept-all predicate behaves like the plain overload.
     /// </summary>
     Task<CachedImage?> PopNextCachedImageInfoAsync(
         WallpaperCollection collection,

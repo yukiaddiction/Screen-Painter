@@ -7,6 +7,10 @@ using Screen_Painter.Services;
 
 namespace Screen_Painter.Platforms.Android;
 
+/// <summary>
+/// Forwards screen-off / user-present events to the foreground service so the possibly slow wallpaper
+/// work runs outside a receiver's ~10s limit and can't cause an ANR.
+/// </summary>
 public class ScreenAwakeReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
@@ -19,12 +23,9 @@ public class ScreenAwakeReceiver : BroadcastReceiver
         if (!isScreenOff && !isUserPresent) return;
 
         var log = AndroidLog.For<ScreenAwakeReceiver>();
-        // High-frequency event (every screen off/on): Debug keeps the log file useful.
+        // Fires on every screen off/on, so Debug keeps the log file readable.
         log.LogDebug("Screen event: {Event}", isScreenOff ? "ScreenOff" : "UserPresent");
 
-        // Forward to the long-lived foreground service so the (potentially slow) wallpaper
-        // work runs outside this BroadcastReceiver's ~10s execution limit. The receiver
-        // returns immediately, avoiding ANR kills.
         if (!WallpaperForegroundService.NotifyScreenEvent(isScreenOff))
         {
             log.LogWarning("Screen event dropped — foreground service not running");

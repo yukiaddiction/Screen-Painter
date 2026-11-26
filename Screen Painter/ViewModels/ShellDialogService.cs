@@ -4,9 +4,8 @@ using Microsoft.Maui.Controls;
 namespace Screen_Painter.ViewModels;
 
 /// <summary>
-/// Default <see cref="IDialogService"/> that forwards to the current Shell page. It keeps the
-/// existing presentation untouched while letting view models depend on the abstraction; register
-/// a replacement in <c>MauiProgram</c> when tests or another shell need to intercept dialogs.
+/// Default <see cref="IDialogService"/>: forwards to the current Shell page. Register a
+/// replacement in <c>MauiProgram</c> when tests need to intercept dialogs.
 /// </summary>
 public sealed class ShellDialogService : IDialogService
 {

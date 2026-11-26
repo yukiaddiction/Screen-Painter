@@ -10,8 +10,8 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The persistent start of the repeat rule: what has been applied, in what order, and whether it is
-/// still remembered after the service restarts.
+/// The persisted history behind the repeat rule: what was applied, in what order, and that it
+/// survives a service restart.
 /// </summary>
 public class RecentImageHistoryTests : IDisposable
 {
@@ -89,7 +89,7 @@ public class RecentImageHistoryTests : IDisposable
         await first.RecordAppliedAsync("c1", "/pics/a.jpg");
         await first.RecordAppliedAsync("c1", "/pics/b.jpg");
 
-        // A brand-new instance is what the foreground service gets after Android restarts it.
+        // A fresh instance is what the foreground service gets after Android restarts it.
         var afterRestart = CreateStore();
         var history = await afterRestart.GetRecentShownAsync("c1", 10);
 
@@ -152,13 +152,11 @@ public class RecentImageHistoryTests : IDisposable
 
         BackdateStoredEntries(TimeSpan.FromHours(5));
 
-        // A fresh instance re-reads the file, the way the service does after a restart.
         var afterRestart = CreateStore(maxAge: TimeSpan.FromHours(1));
 
         Assert.Empty(await afterRestart.GetRecentShownAsync("c1", 10));
     }
 
-    /// <summary>Rewrites the stored file as if the entries had been recorded hours earlier.</summary>
     private void BackdateStoredEntries(TimeSpan age)
     {
         var state = JsonSerializer.Deserialize<Dictionary<string, List<RecentImageEntry>>>(
@@ -190,7 +188,7 @@ public class RecentImageHistoryTests : IDisposable
 
         var history = await store.GetRecentShownAsync("c1", 10);
 
-        // The same picture downloaded again lands under the same name, so the memory still matches.
+        // A re-download lands under the same hashed name, so the history still matches it.
         Assert.Equal(ImageKey.Compute(remoteId), history[0].Key);
     }
 

@@ -19,9 +19,7 @@ public class LocalStorageProvider : IStorageProvider
         if (string.IsNullOrEmpty(identifier))
             return new List<string>();
 
-        // A folder added through the system picker is a SAF tree URI; the grant it carries is the
-        // only thing that makes its documents readable. Enumerating it as a filesystem path would
-        // find nothing, so it takes the document-provider path instead.
+        // Picker folders are only readable through their SAF grant, never as filesystem paths.
         if (LocalFolderAccess.IsSafTreeUri(identifier))
         {
 #if ANDROID
@@ -35,7 +33,7 @@ public class LocalStorageProvider : IStorageProvider
         {
             var result = new List<string>();
 
-            // Legacy absolute path from a collection saved before the SAF migration.
+            // Legacy absolute path saved before the SAF migration.
             if (Directory.Exists(identifier))
             {
                 try
@@ -44,13 +42,10 @@ public class LocalStorageProvider : IStorageProvider
                 }
                 catch
                 {
-                    // Ignore access errors
                 }
             }
 
-            // MediaStore fallback for the same legacy path: scoped storage may hide it from the
-            // file system while the media row is still queryable (and an already-granted media
-            // permission from an older install keeps that working until the user re-picks).
+            // Scoped storage may hide the legacy path from the filesystem while MediaStore can still see it.
 #if ANDROID
             if (!result.Any() && !ct.IsCancellationRequested)
             {
@@ -60,7 +55,6 @@ public class LocalStorageProvider : IStorageProvider
                 }
                 catch
                 {
-                    // Suppress
                 }
             }
 #endif
@@ -71,10 +65,8 @@ public class LocalStorageProvider : IStorageProvider
 
 #if ANDROID
     /// <summary>
-    /// Recursive listing through the document provider that granted the tree URI. Every document is
-    /// returned as its own content URI, which is the identity the rest of the pipeline opens through
-    /// the content resolver. The traversal is iterative and cycle-guarded so a deep folder cannot
-    /// overflow the stack.
+    /// Returns each image as its own content URI (the identity the pipeline opens later). Iterative and
+    /// cycle-guarded so deep trees can't overflow the stack.
     /// </summary>
     private static List<string> ListSafTreeImages(string treeUriString, CancellationToken ct)
     {
@@ -126,8 +118,7 @@ public class LocalStorageProvider : IStorageProvider
         }
         catch
         {
-            // A revoked grant or a provider that disappeared reads as an empty folder. The editor's
-            // one-time re-pick prompt is what tells the user how to restore access.
+            // A revoked grant reads as an empty folder; the editor's re-pick prompt tells the user how to fix it.
         }
 
         return result;
@@ -135,14 +126,9 @@ public class LocalStorageProvider : IStorageProvider
 
     private const string SafDirectoryMimeType = "vnd.android.document/directory";
 
-    /// <summary>One child row of a SAF directory, in the shape the traversal needs.</summary>
     private readonly record struct SafChild(string DocumentId, string? DisplayName, string? MimeType);
 
-    /// <summary>
-    /// Lists one directory through DocumentsContract. Querying the child-documents URI avoids
-    /// materialising a DocumentFile tree just to walk it and keeps a failure contained to the
-    /// directory being read.
-    /// </summary>
+    /// <summary>Queries child documents directly rather than building a DocumentFile tree, keeping failures per directory.</summary>
     private static List<SafChild> QuerySafChildren(
         global::Android.Content.ContentResolver resolver,
         global::Android.Net.Uri treeUri,
@@ -192,11 +178,8 @@ public class LocalStorageProvider : IStorageProvider
 
 #if ANDROID
     /// <summary>
-    /// Fallback listing for a legacy absolute-path folder that the file system could not enumerate
-    /// directly. The folder filter runs inside MediaStore instead of over every image row on the
-    /// device, and each row comes back as its content URI — the identity the rest of the pipeline
-    /// already opens through the content resolver — so no row needs the per-file existence check
-    /// that scoped storage would answer with "missing".
+    /// Fallback for legacy paths the filesystem can't enumerate. Filters inside MediaStore and returns
+    /// content URIs, avoiding per-file existence checks that scoped storage would answer "missing".
     /// </summary>
     private static void QueryAndroidMediaStore(string targetPath, List<string> resultList)
     {
@@ -209,8 +192,7 @@ public class LocalStorageProvider : IStorageProvider
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // RELATIVE_PATH replaced the deprecated DATA column in API 29. Older devices only have
-            // DATA, so their folder filter has to be expressed against absolute paths there.
+            // RELATIVE_PATH exists only from API 29; older devices must filter on the absolute DATA path.
             if (OperatingSystem.IsAndroidVersionAtLeast(29))
                 QueryByRelativePath(context, externalUri, targetPath, resultList, seen);
             else
@@ -218,14 +200,9 @@ public class LocalStorageProvider : IStorageProvider
         }
         catch
         {
-            // Ignore query errors
         }
     }
 
-    /// <summary>
-    /// Lists the selected folder (and its descendants) on API 29+, where RELATIVE_PATH is the
-    /// volume-relative path the storage layer can filter on without touching unrelated rows.
-    /// </summary>
     [System.Runtime.Versioning.SupportedOSPlatform("android29.0")]
     private static void QueryByRelativePath(
         Android.Content.Context context,
@@ -250,8 +227,7 @@ public class LocalStorageProvider : IStorageProvider
         string[]? selectionArgs = null;
         if (!string.IsNullOrEmpty(relativeFolder))
         {
-            // The separator prefix matches the folder itself and everything below it; a bare
-            // StartsWith in the old code made "/Pictures" also match "/Pictures2".
+            // Trailing "/" keeps "Pictures" from also matching "Pictures2".
             var prefix = EscapeLike(relativeFolder.TrimEnd('/') + "/");
             selection = $"{Android.Provider.MediaStore.Images.Media.InterfaceConsts.RelativePath} LIKE ? ESCAPE '\\'";
             selectionArgs = new[] { prefix + "%" };
@@ -272,8 +248,7 @@ public class LocalStorageProvider : IStorageProvider
             if (!IsSupportedImageName(nameColumn >= 0 ? cursor.GetString(nameColumn) : null))
                 continue;
 
-            // The LIKE is only a pre-filter (a folder name may itself contain % or _), so the
-            // separator boundary is verified here before a row is offered.
+            // LIKE is only a pre-filter, so re-check the folder boundary exactly.
             if (pathColumn >= 0 && !string.IsNullOrEmpty(relativeFolder) &&
                 !IsUnderFolder(cursor.GetString(pathColumn), relativeFolder))
             {
@@ -284,11 +259,7 @@ public class LocalStorageProvider : IStorageProvider
         }
     }
 
-    /// <summary>
-    /// Lists the selected folder on pre-API-29 devices. DATA is the only path column available
-    /// there; it is used for the folder filter but never returned, so the listing stays a content
-    /// URI like every other row.
-    /// </summary>
+    /// <summary>DATA is used only to filter; results stay content URIs like every other row.</summary>
     private static void QueryByAbsolutePath(
         Android.Content.Context context,
         Android.Net.Uri externalUri,
@@ -346,10 +317,6 @@ public class LocalStorageProvider : IStorageProvider
         }
     }
 
-    /// <summary>
-    /// Offers one row as its content URI. A row without a usable id cannot be addressed by URI, so
-    /// it is skipped rather than returned as a path that scoped storage may not open.
-    /// </summary>
     private static void AddContentUri(
         Android.Net.Uri externalUri,
         long rowId,
@@ -365,11 +332,8 @@ public class LocalStorageProvider : IStorageProvider
     }
 
     /// <summary>
-    /// The volume-relative form of a folder ("Pictures/Walls/") that MediaStore's RELATIVE_PATH
-    /// stores, derived from the absolute path the storage layer works with
-    /// ("/storage/emulated/0/Pictures/Walls"). Returns <c>null</c> when the folder is a volume root
-    /// or outside a known volume: no filter is then applied, which matches the old "list everything"
-    /// behaviour.
+    /// Maps "/storage/emulated/0/Pictures/Walls" to MediaStore's RELATIVE_PATH form. Null for a volume root
+    /// or unknown volume, meaning no filter (list everything).
     /// </summary>
     private static string? GetRelativeFolderPath(string targetPath)
     {
@@ -406,10 +370,6 @@ public class LocalStorageProvider : IStorageProvider
         return null;
     }
 
-    /// <summary>
-    /// True when a row's RELATIVE_PATH sits inside the selected folder. The separator boundary is
-    /// part of the test so a folder can never pull in a neighbouring folder with the same prefix.
-    /// </summary>
     private static bool IsUnderFolder(string? rowRelativePath, string folderRelativePath)
     {
         if (string.IsNullOrEmpty(rowRelativePath))
@@ -419,10 +379,7 @@ public class LocalStorageProvider : IStorageProvider
         return rowRelativePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// A row without a display name is still a MediaStore image row; one with an extension the app
-    /// cannot decode is skipped, which is the purpose the old per-file extension test served.
-    /// </summary>
+    /// <summary>A nameless MediaStore row is still an image, so only a known-bad extension excludes it.</summary>
     private static bool IsSupportedImageName(string? displayName)
     {
         if (string.IsNullOrEmpty(displayName))
@@ -432,7 +389,7 @@ public class LocalStorageProvider : IStorageProvider
         return ImageExtensions.Valid.Contains(ext);
     }
 
-    /// <summary>Escapes the LIKE wildcards so a folder literally named "a_b" cannot widen the query.</summary>
+    /// <summary>Escapes LIKE wildcards (with <c>\</c> as escape char) so a folder named "a_b" can't widen the query.</summary>
     private static string EscapeLike(string value)
         => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 #endif
@@ -462,7 +419,6 @@ public class LocalStorageProvider : IStorageProvider
             }
             catch
             {
-                // Skip restricted directories gracefully
             }
         }
 
@@ -490,14 +446,12 @@ public class LocalStorageProvider : IStorageProvider
         }
         catch
         {
-            // Ignore
         }
 
         return Task.FromResult(result);
     }
 
 #if ANDROID
-    /// <summary>Child directories of a SAF folder, as document URIs under the same persisted tree.</summary>
     private static List<string> ListSafSubfolders(string treeUriString, string currentUriString)
     {
         var result = new List<string>();
@@ -509,7 +463,7 @@ public class LocalStorageProvider : IStorageProvider
             if (resolver == null || treeUri == null || currentUri == null)
                 return result;
 
-            // The tree root has a tree document id; a subfolder is addressed by its document id.
+            // The tree root is addressed by its tree document id, a subfolder by its plain document id.
             string? parentDocumentId = null;
             try
             {
@@ -517,7 +471,6 @@ public class LocalStorageProvider : IStorageProvider
             }
             catch
             {
-                // Not a tree URI; fall through to the document id.
             }
 
             if (string.IsNullOrEmpty(parentDocumentId))
@@ -548,7 +501,6 @@ public class LocalStorageProvider : IStorageProvider
         }
         catch
         {
-            // Ignore provider errors; an unreadable folder simply has no subfolders to show.
         }
 
         return result;
@@ -574,7 +526,6 @@ public class LocalStorageProvider : IStorageProvider
             }
             catch
             {
-                // Fail gracefully
             }
         }
 #endif

@@ -3,8 +3,8 @@ using Screen_Painter.Services.Logging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// Credential redaction for logs. The defect: WebDAV URLs (which can embed user:pass) and signed
-/// query strings went to a plain-text log file and the in-app log viewer verbatim.
+/// Log credential redaction. Guards against WebDAV user:pass URLs and signed query strings reaching
+/// the plain-text log file and in-app viewer verbatim.
 /// </summary>
 public class LogRedactorTests
 {

@@ -6,13 +6,9 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// Exercises the pure auto-framing composition math. These tests deliberately re-implement the
-/// placement contract of <c>WallpaperServiceAndroid.ApplyDeviceFullScreenFraming</c> so the
-/// calculator is asserted against the geometry the Android service actually executes.
-///
-/// The agreed rule these tests encode: the crop is pan-only. The plain fill scale is both the
-/// floor and the ceiling, so no picture is ever enlarged into a tighter crop, and the frame moves
-/// only as far as the subject's own position requires.
+/// Auto-framing composition math, asserted against the placement the Android wallpaper service
+/// actually executes. The agreed rule: pan-only. The plain fill scale is both floor and ceiling,
+/// and the frame moves only as far as the subject's position requires.
 /// </summary>
 public class AutoFramingTests
 {
@@ -25,9 +21,8 @@ public class AutoFramingTests
         => new() { X = x, Y = y, Width = w, Height = h, Confidence = confidence };
 
     /// <summary>
-    /// Reproduces exactly what the wallpaper service does with the returned config: it derives its
-    /// own fill scale from the source and target size, multiplies by the config's scale, centres the
-    /// result, then adds the offsets.
+    /// Mirrors <c>WallpaperServiceAndroid.ApplyDeviceFullScreenFraming</c>: cover-fill scale times the
+    /// config's scale, centred on the target, then shifted by the config's offsets.
     /// </summary>
     private static (double scale, double dx, double dy) Placement(
         int imageW, int imageH, int targetW, int targetH, ImageFramingConfig config)
@@ -58,8 +53,7 @@ public class AutoFramingTests
     [InlineData(0.5)]
     public void ANonFiniteOrSubOneZoom_IsTreatedAsNoZoom(double zoom)
     {
-        // A hand-edited or corrupted config could carry NaN; it used to flow through every
-        // calculation and reach the wallpaper service as a NaN scale matrix.
+        // Regression: a corrupted config's NaN used to reach the wallpaper service as a NaN scale matrix.
         var config = Compute(1000, 1500, new[] { Face(0.40, 0.30, 0.20, 0.15) },
             new ImageFramingConfig { Scale = zoom });
 
@@ -82,17 +76,14 @@ public class AutoFramingTests
     [Fact]
     public void AFillThatLandsOneUlpShortOfTheSurface_DoesNotThrow()
     {
-        // The defect: 562 * (2400 / 562) is 2399.9999999999995, so "how much picture hangs over
-        // the surface" came out as +4.547e-13 instead of <= 0. Math.Clamp(x, 4.5e-13, 0.0) throws
-        // "'4.547473508864641E-13' cannot be greater than 0." — the exception that failed
-        // auto-framing 102 times in the device logs, silently falling back to manual framing.
+        // Regression: 562 * (2400 / 562) = 2399.9999999999995, making the overhang +4.5e-13 instead of
+        // <= 0, so Math.Clamp(x, 4.5e-13, 0.0) threw and auto-framing silently fell back to manual.
         var config = Compute(640, 562, new[] { Face(0.40, 0.30, 0.20, 0.15) });
 
         Assert.NotNull(config);
 
         var (scale, dx, dy) = Placement(640, 562, ScreenW, ScreenH, config!);
 
-        // The picture must still cover the surface: a pan may not invent a black band.
         Assert.True(dx <= 1e-9, $"left edge would show (dx={dx:R})");
         Assert.True(dy <= 1e-9, $"top edge would show (dy={dy:R})");
         Assert.True(dx + (640 * scale) >= ScreenW - 1e-6, "right edge would show");
@@ -102,8 +93,6 @@ public class AutoFramingTests
     [Fact]
     public void TwoComparableFaces_AreBothPartOfTheSubjectGroup()
     {
-        // Two characters standing together. Framing from the largest face alone would crop onto
-        // one of them, so both have to travel in the band.
         var left = Face(0.30, 0.30, 0.10, 0.075);
         var right = Face(0.60, 0.30, 0.10, 0.075);
 
@@ -117,8 +106,6 @@ public class AutoFramingTests
     [Fact]
     public void ABackgroundFace_IsNotAllowedToWidenTheSubjectGroup()
     {
-        // A bystander far enough back is background detail: including it would drag the crop wide
-        // open and undo the framing the subject deserves.
         var subject = Face(0.40, 0.30, 0.20, 0.15);
         var bystander = Face(0.05, 0.30, 0.02, 0.015);
 
@@ -141,7 +128,7 @@ public class AutoFramingTests
     [Fact]
     public void ScaledImage_AlwaysCoversThePhoneSurface()
     {
-        // Low, far and small subjects are the cases most likely to leave letterboxing.
+        // Edge-hugging and small subjects are the ones most likely to leave letterboxing.
         var cases = new List<FaceBox>
         {
             Face(0.44, 0.05, 0.12, 0.08),
@@ -169,18 +156,18 @@ public class AutoFramingTests
     [Fact]
     public void AHeadAlreadyClearOfBothEdges_LeavesThePictureExactlyWhereItWas()
     {
-        // The behaviour change the feature was asked for: a head that is already comfortably inside
-        // the frame is not dragged onto a fixed head line. It is left where the photographer put it.
+        // The requested behaviour: a well-placed head is not dragged onto a fixed head line.
         var config = Compute(1000, 1500, new[] { Face(0.42, 0.42, 0.16, 0.12) });
         Assert.NotNull(config);
 
         var (scale, dx, dy) = Placement(1000, 1500, ScreenW, ScreenH, config!);
 
-        // The plain fill placement, untouched: the picture is centred and not zoomed.
+        // Cover-fill scale and a centred position, i.e. the untouched plain fill placement.
         Assert.Equal(Math.Max((double)ScreenW / 1000, (double)ScreenH / 1500), scale, 6);
         Assert.Equal((ScreenW - (1000 * scale)) / 2.0, dx, 6);
         Assert.Equal((ScreenH - (1500 * scale)) / 2.0, dy, 6);
 
+        // Normalized face top -> image pixels -> scaled -> shifted onto the screen.
         double faceTopOnScreen = (0.42 * 1500 * scale) + dy;
         Assert.True(faceTopOnScreen >= 0, $"head must not be cropped (top={faceTopOnScreen})");
         Assert.True(faceTopOnScreen <= ScreenH / 2.0, $"head should sit above the middle (top={faceTopOnScreen})");
@@ -189,9 +176,7 @@ public class AutoFramingTests
     [Fact]
     public void AHeadTooCloseToTheBottomEdge_IsLiftedUntilItClears()
     {
-        // Vertical movement has to be paid for out of vertical slack, and only a source narrower
-        // than the phone surface has any: covering the screen with a wider source already keeps its
-        // full height, so there is nothing left to slide.
+        // Only a source narrower than the phone's shape has vertical slack to slide, hence 1000x2600.
         const int imageW = 1000;
         const int imageH = 2600;
         var face = Face(0.45, 0.90, 0.14, 0.08);
@@ -212,8 +197,6 @@ public class AutoFramingTests
     [Fact]
     public void AnExtremeFace_IsFramedComfortablyInsideTheSurface()
     {
-        // A face far enough right that the plain fill placement leaves it past the margin. The frame
-        // moves because the subject sits there, and no further than clearing the edge requires.
         var face = Face(0.90, 0.40, 0.06, 0.045);
         var config = Compute(1000, 1500, new[] { face });
         Assert.NotNull(config);
@@ -224,7 +207,6 @@ public class AutoFramingTests
         Assert.True(dx <= 0.5 && dx + (1000 * scale) >= ScreenW - 0.5, "no horizontal gaps allowed");
         Assert.True(dy <= 0.5 && dy + (1500 * scale) >= ScreenH - 0.5, "no vertical gaps allowed");
 
-        // The whole face stays visible rather than being pushed off the screen edge.
         double faceLeft = (face.X * 1000 * scale) + dx;
         double faceRight = ((face.X + face.Width) * 1000 * scale) + dx;
         Assert.True(faceLeft >= -0.5, $"face cut on the left (x={faceLeft:F1})");
@@ -239,8 +221,6 @@ public class AutoFramingTests
     [Fact]
     public void HorizontalPlacement_NeverLeavesAGapAtEitherScreenEdge()
     {
-        // The invariant that must hold for every source and every face position: the scaled picture
-        // covers the full screen width, so no black band can ever appear at a screen edge.
         int[] widths = { 500, 1000, 1600, 4000 };
         int[] heights = { 500, 1500, 2222, 4000 };
         (double x, double y, double w, double h)[] faces =
@@ -276,9 +256,7 @@ public class AutoFramingTests
     [Fact]
     public void ASubjectThePhotographerCentred_IsNotMovedAtAll()
     {
-        // A subject already in the middle of the picture must not be moved for the sake of moving.
-        // This source is narrower than the phone, so covering the screen keeps its full width and
-        // the frame has no horizontal freedom at all — the plain fill placement is already right.
+        // 1000x3000 is narrower than the phone, so the fill keeps its full width and there is no horizontal slack.
         var face = Face(0.50, 0.36, 0.06, 0.045);
         var config = Compute(1000, 3000, new[] { face });
         Assert.NotNull(config);
@@ -295,9 +273,7 @@ public class AutoFramingTests
     [Fact]
     public void DifferentPhoneResolutions_ProduceDifferentPlacement()
     {
-        // A subject that needs the frame to move, so the phone's own surface is what shapes the
-        // result: the same picture is rendered at a different scale and moved a different distance
-        // on a 1080x2400 phone than on a 1440x3120 one.
+        // An off-centre subject, so the pan depends on each phone's surface and not just the picture.
         var face = new[] { Face(0.62, 0.25, 0.10, 0.11) };
 
         var tall = AutoFramingCalculator.Compute(1000, 1500, 1080, 2400, new ImageFramingConfig(), face, Options());
@@ -312,7 +288,6 @@ public class AutoFramingTests
         Assert.NotEqual(tallScale, tallerScale, 3);
         Assert.NotEqual(tallDx, tallerDx, 3);
 
-        // And each phone gets a subject that is fully in frame on its own surface.
         foreach (var (w, h, config) in new[] { (1080, 2400, tall!), (1440, 3120, taller!) })
         {
             var (scale, dx, _) = Placement(1000, 1500, w, h, config);
@@ -327,7 +302,6 @@ public class AutoFramingTests
     [Fact]
     public void EdgeFace_WholeSubjectBandStaysVisible()
     {
-        // Far left, with plenty of torso: the band must not be cut by the screen edge.
         var face = Face(0.02, 0.35, 0.10, 0.09);
         var config = Compute(1000, 1500, new[] { face });
         Assert.NotNull(config);
@@ -373,8 +347,7 @@ public class AutoFramingTests
     [Fact]
     public void AHandSetZoomBelowFill_IsRaisedBackToCoveringTheSurface()
     {
-        // A zoom below the fill scale would uncover a screen edge. The user's zoom survives only as
-        // far as it can without showing a black band.
+        // Anything below fill would uncover a screen edge.
         var manual = new ImageFramingConfig { Scale = 0.5 };
 
         var config = Compute(1000, 1500, new[] { Face(0.42, 0.40, 0.16, 0.12) }, manual);
@@ -385,9 +358,7 @@ public class AutoFramingTests
     [Fact]
     public void WideLandscapeSource_PansToItsSubjectInsteadOfLeavingItUnderASlice()
     {
-        // A landscape source wider than the phone surface is cut to a vertical slice by covering the
-        // screen, and the slice keeps whichever part of the picture happens to sit under it. Panning
-        // is what follows the subject instead — this is the case panning exists for.
+        // The case panning exists for: a plain fill keeps only a centre slice of a wide source.
         int[] widths = { 4000, 6000, 9000 };
         const int imageH = 2000;
 
@@ -405,16 +376,14 @@ public class AutoFramingTests
             Assert.True(dx <= 0.5 && dx + (width * scale) >= ScreenW - 0.5, "no horizontal gaps allowed");
             Assert.True(dy <= 0.5 && dy + (imageH * scale) >= ScreenH - 0.5, "no vertical gaps allowed");
 
-            // The crop is exactly the fill crop: no picture is spent on the framing.
             Assert.Equal(baseFill, scale, 6);
 
-            // The subject is framed rather than left under whichever slice happens to cover the
-            // screen. A subject at 85% of a 2:1 source is off screen entirely without the pan.
             double faceLeft = (face.X * width * scale) + dx;
             double faceRight = ((face.X + face.Width) * width * scale) + dx;
             Assert.True(faceLeft >= -0.5 && faceRight <= ScreenW + 0.5,
                 $"subject not framed for {width}x{imageH}: {faceLeft:F0}..{faceRight:F0}");
 
+            // Guards the test itself: without the pan the subject must start off screen.
             double unpannedDx = (ScreenW - (width * scale)) / 2.0;
             double unpannedFaceLeft = (face.X * width * scale) + unpannedDx;
             Assert.True(unpannedFaceLeft > ScreenW,
@@ -425,8 +394,7 @@ public class AutoFramingTests
     [Fact]
     public void DistantFace_IsNeverEnlarged()
     {
-        // The rule: do not zoom in. A face small enough that the old composition would have
-        // enlarged it toward a share of the screen is now left alone entirely.
+        // The old composition would have zoomed toward a face this small.
         var face = new[] { Face(0.46, 0.30, 0.08, 0.05) };
         var config = Compute(4000, 6000, face);
         Assert.NotNull(config);
@@ -441,8 +409,7 @@ public class AutoFramingTests
     [Fact]
     public void NoSourceShape_IsEverEnlargedPastThePlainFill()
     {
-        // The blanket form of the rule, swept across source shapes either side of the phone's own
-        // 9:20 surface so neither the wider nor the narrower case can slip a zoom through.
+        // Sources on both sides of the phone's 9:20 shape, so neither branch can slip a zoom through.
         int[] widths = { 640, 1000, 1080, 1440, 2160, 3024, 4000, 6000, 9000 };
         int[] heights = { 480, 1080, 1500, 1920, 2400, 2600, 4032, 5000 };
         (double x, double y, double w, double h)[] faces =
@@ -480,21 +447,18 @@ public class AutoFramingTests
     [Fact]
     public void TwoCharacters_AreBothKeptInFrameAtEverySeparation()
     {
-        // The defect that reached the user: only the largest face was framed, so a picture with two
-        // characters was cropped onto whichever one happened to be marginally bigger and the other
-        // was pushed off the screen. Both have to survive at any distance apart.
+        // Regression: only the largest face was framed, pushing the other character off screen.
         const int imageW = 3024;
         const int imageH = 4032;
         const double faceW = 0.10;
         const double faceH = 0.075;
 
-        // A pair that no longer fits the screen at all has to overhang, and the available slack
-        // decides how much. What is asserted is that the overhang is even and small, not absent.
+        // A pair wider than the screen must overhang; at most 40% of a face may hang off an edge.
         double slackFraction = 0.4;
 
         for (double gap = 0.04; gap <= 0.30; gap += 0.02)
         {
-            // Equal faces, so nothing distinguishes them but their position.
+            // Equal faces placed symmetrically about the centre, gap apart.
             var a = Face(0.5 - (gap / 2) - faceW, 0.20, faceW, faceH);
             var b = Face(0.5 + (gap / 2), 0.20, faceW, faceH);
 
@@ -508,8 +472,6 @@ public class AutoFramingTests
             double bLeft = (b.X * imageW * scale) + dx;
             double bRight = ((b.X + b.Width) * imageW * scale) + dx;
 
-            // At most a fraction of a face may hang over an edge; the rest of each character is
-            // shown and neither may be dropped outright.
             double slack = (aRight - aLeft) * slackFraction;
 
             Assert.True(aLeft >= -slack && aRight <= ScreenW + slack,
@@ -522,8 +484,6 @@ public class AutoFramingTests
     [Fact]
     public void TwoCharacters_AreNeverCroppedTighterThanFill()
     {
-        // Framing a pair must not be an excuse to crop hard: the pair is a subject like any other,
-        // and the crop stays the plain fill crop.
         var a = Face(0.34, 0.20, 0.10, 0.075);
         var b = Face(0.56, 0.20, 0.10, 0.075);
 
@@ -564,8 +524,7 @@ public class AutoFramingTests
     [Fact]
     public void APortraitSource_IsNotEnlarged()
     {
-        // Covering a 20:9 surface with a 3:4 photo already spends a quarter of its width on the shape
-        // change. The old composition responded by cropping further; now it crops nothing at all.
+        // The old composition cropped these further on top of the shape change; now the scale stays at fill.
         (double x, double y, double w, double h)[] faces =
         {
             (0.42, 0.18, 0.16, 0.12),
@@ -592,9 +551,7 @@ public class AutoFramingTests
     [Fact]
     public void ATallSubjectBand_IsNotDraggedOutOfFrame()
     {
-        // A source narrower than the phone, so vertical slack exists and the vertical rule can act.
-        // Lifting the subject must not carry the head off the top, and leaving it alone must not
-        // push it off the bottom.
+        // 2000x5000 is narrower than the phone's shape, so vertical slack exists and the vertical rule can act.
         const int imageW = 2000;
         const int imageH = 5000;
         double torso = Options().TorsoExtendRatio;
@@ -610,6 +567,7 @@ public class AutoFramingTests
             var (scale, _, dy) = Placement(imageW, imageH, ScreenW, ScreenH, config!);
 
             double bandTop = (y * imageH * scale) + dy;
+            // The band extends below the face by a torso allowance, capped at the image bottom.
             double bandBottom = (Math.Min(y + h + (h * torso), 1.0) * imageH * scale) + dy;
 
             Assert.True(bandTop >= -0.5, $"head cropped off the top (top={bandTop:F0})");
@@ -620,10 +578,8 @@ public class AutoFramingTests
     [Fact]
     public void NoSourceOrFacePosition_IsPushedToAScreenEdge()
     {
-        // The defect that reached the user: the crop was clamped into the range that covers the
-        // surface, which for a wide picture threw the subject hard against a screen edge — a face
-        // at 51% of the source was rendered at 76-86% of the screen. Whatever the geometry, the
-        // whole face has to stay in frame and the crop has to stay at the plain fill scale.
+        // Regression: clamping the crop to the covering range threw wide pictures' subjects against
+        // an edge (a face at 51% of the source rendered at 76-86% of the screen).
         int[] widths = { 1080, 1440, 2160, 3024, 4000 };
         int[] heights = { 1080, 1500, 1920, 2400, 4032 };
         (double x, double y, double w, double h)[] faces =
@@ -654,8 +610,7 @@ public class AutoFramingTests
                     double faceRight = ((f.x + f.w) * width * scale) + dx;
                     double faceWidth = faceRight - faceLeft;
 
-                    // A face narrower than the surface must be shown whole; a wider one simply
-                    // cannot be, and is given the full surface instead.
+                    // A face wider than the surface cannot be shown whole, so only narrower ones are checked.
                     if (faceWidth <= ScreenW + 0.5)
                     {
                         Assert.True(faceLeft >= -0.5 && faceRight <= ScreenW + 0.5,

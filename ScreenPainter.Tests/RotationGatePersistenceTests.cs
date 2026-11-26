@@ -5,8 +5,8 @@ using Screen_Painter.Services.Scheduling;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The gate's persistence and rollback. The defects: the gate lived only in memory, so a restarted
-/// service rotated immediately; and a claim survived an apply that never produced a wallpaper.
+/// Rotation gate persistence and rollback. Guards against an in-memory-only gate (a restarted service
+/// rotated immediately) and claims outliving an apply that never produced a wallpaper.
 /// </summary>
 public class RotationGatePersistenceTests
 {
@@ -31,7 +31,7 @@ public class RotationGatePersistenceTests
 
         Assert.True(gate.TryBeginRotation("c1", 600, Now));
 
-        // Nothing has been applied yet, so nothing may look "recently rotated" after a restart.
+        // Only a committed apply may look "recently rotated" after a restart.
         Assert.Empty(store.Values);
     }
 
@@ -45,9 +45,7 @@ public class RotationGatePersistenceTests
 
         var restarted = new RotationGate(store);
 
-        // One minute later, still inside the ten-minute cooldown.
         Assert.False(restarted.TryBeginRotation("c1", 600, Now.AddMinutes(1)));
-        // After the cooldown it may rotate again.
         Assert.True(restarted.TryBeginRotation("c1", 600, Now.AddMinutes(11)));
     }
 
@@ -60,7 +58,7 @@ public class RotationGatePersistenceTests
         Assert.True(gate.TryBeginRotation("c1", 600, Now));
         gate.ReleaseClaim("c1");
 
-        // A failed apply must not freeze the collection for a whole cooldown.
+        // Otherwise a failed apply would freeze the collection for a whole cooldown.
         Assert.True(gate.TryBeginRotation("c1", 600, Now.AddSeconds(5)));
         Assert.Empty(store.Values);
     }

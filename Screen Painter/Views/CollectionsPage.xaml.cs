@@ -12,12 +12,6 @@ public partial class CollectionsPage : ContentPage
     private readonly CollectionsViewModel _viewModel;
     private readonly IUpdateCheckService _updateCheckService;
     private static bool _startupUpdateCheckDone;
-
-    /// <summary>
-    /// Set by whatever page actually changes a collection (create, save, delete) so Browse reloads
-    /// exactly once on its next appearance. Without it every return — a back navigation, a tab
-    /// switch, a resumed app — re-listed the sources and threw the scroll position away.
-    /// </summary>
     private static bool _collectionsDirty;
 
     private bool _loaded;
@@ -30,7 +24,10 @@ public partial class CollectionsPage : ContentPage
         _updateCheckService = updateCheckService;
     }
 
-    /// <summary>Marks the cached Browse list stale; it refreshes on its next appearance.</summary>
+    /// <summary>
+    /// Called by pages that change a collection, so Browse reloads only then; reloading on every
+    /// return (back, tab switch, resume) re-listed the sources and lost the scroll position.
+    /// </summary>
     public static void MarkCollectionsDirty() => _collectionsDirty = true;
 
     protected override async void OnAppearing()
@@ -69,11 +66,7 @@ public partial class CollectionsPage : ContentPage
         _firstVisibleIndex = e.FirstVisibleItemIndex;
     }
 
-    /// <summary>
-    /// A full reload rebuilds the item list, so put the viewport back where the user left it.
-    /// The short delay lets the CollectionView realise the new items first; a stale index is not
-    /// worth an exception, so failures go to the debug log.
-    /// </summary>
+    /// <summary>The delay lets the CollectionView realise the reloaded items before scrolling to them.</summary>
     private async Task RestoreScrollPositionAsync(bool afterReload)
     {
         if (!afterReload || _firstVisibleIndex <= 0)
@@ -92,10 +85,7 @@ public partial class CollectionsPage : ContentPage
         }
     }
 
-    /// <summary>
-    /// Tapping "+" creates a collection and navigates straight into it, so Browse is already stale
-    /// when it next appears. The command binding is untouched; this only records the change.
-    /// </summary>
+    /// <summary>"+" navigates straight into the new collection, so Browse is stale on return; the command does the work.</summary>
     private void OnAddCollectionClicked(object sender, EventArgs e) => MarkCollectionsDirty();
 
     private async Task TriggerAutoUpdateCheckAsync()
@@ -130,17 +120,11 @@ public partial class CollectionsPage : ContentPage
     {
         base.OnDisappearing();
 
-        // Order matters: stop accepting new preview paths before cancelling the load, so nothing
-        // can slip a path onto a tile after the activity is gone.
+        // Order matters: stop accepting preview paths before cancelling, so none lands after the page is gone.
         _viewModel.IsPageVisible = false;
         _viewModel.CancelPreviewLoading();
     }
 
-    /// <summary>
-    /// Tapping a tile opens its pictures. Everything else a collection can do (enable, apply now,
-    /// delete, configure) now lives in the Rotate tab, which is what keeps these cards to a
-    /// picture and a name.
-    /// </summary>
     private void OnTileTapped(object sender, TappedEventArgs e)
     {
         try

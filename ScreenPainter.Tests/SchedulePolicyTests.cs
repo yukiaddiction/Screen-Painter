@@ -70,9 +70,9 @@ public class SchedulePolicyTests
         Assert.True(SchedulePolicy.ShouldRotateTimer(now, interval, now.AddMinutes(1)));
     }
 
-    // 2026-01-05 is a Monday; hours past 24 roll into the following day.
     private static readonly DateTime Monday = new(2026, 1, 5, 0, 0, 0);
 
+    /// <summary>Offset from Monday 2026-01-05 00:00; hours past 24 roll into Tuesday.</summary>
     private static DateTime At(int hours, int minutes) => Monday.AddHours(hours).AddMinutes(minutes);
 
     private static readonly TimeSpan DayStart = new(9, 0, 0);
@@ -94,7 +94,7 @@ public class SchedulePolicyTests
     {
         var days = new[] { DayOfWeek.Monday };
 
-        // Tuesday 10:00 is inside the clock range but not a selected day.
+        // Tuesday 10:00.
         Assert.False(SchedulePolicy.IsWithinSchedule(true, days, DayStart, DayEnd, At(24 + 10, 0)));
     }
 
@@ -103,14 +103,13 @@ public class SchedulePolicyTests
     {
         var days = new[] { DayOfWeek.Monday };
 
-        // Monday evening: Monday's window.
         Assert.True(SchedulePolicy.IsWithinSchedule(true, days, NightStart, NightEnd, At(23, 0)));
 
-        // Tuesday 03:00: still Monday night, so the window must stay on. Testing the *current*
-        // day here is the defect: it switched the collection off halfway through its own window.
+        // Tuesday 03:00 is still Monday night. Regression: checking the current day switched the
+        // collection off halfway through its own window.
         Assert.True(SchedulePolicy.IsWithinSchedule(true, days, NightStart, NightEnd, At(27, 0)));
 
-        // Tuesday 23:00: that is Tuesday's night, and Tuesday is not selected.
+        // Tuesday 23:00 starts Tuesday's own night, which is not selected.
         Assert.False(SchedulePolicy.IsWithinSchedule(true, days, NightStart, NightEnd, At(24 + 23, 0)));
     }
 
@@ -119,10 +118,9 @@ public class SchedulePolicyTests
     {
         var days = new[] { DayOfWeek.Tuesday };
 
-        // Tuesday 03:00 is the tail of Monday night, which was not selected.
+        // Tuesday 03:00 belongs to Monday night.
         Assert.False(SchedulePolicy.IsWithinSchedule(true, days, NightStart, NightEnd, At(27, 0)));
 
-        // Tuesday 23:00 is Tuesday's own window.
         Assert.True(SchedulePolicy.IsWithinSchedule(true, days, NightStart, NightEnd, At(24 + 23, 0)));
     }
 

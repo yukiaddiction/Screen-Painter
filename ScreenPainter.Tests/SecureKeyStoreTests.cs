@@ -7,9 +7,8 @@ using Screen_Painter.Services.Security;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The master-key policy. The defect these tests pin: any failure while reading the key generated
-/// and stored a replacement, which made every credential already encrypted under the real key
-/// permanently unreadable.
+/// Master-key policy. Guards against a read failure generating a replacement key, which made every
+/// credential encrypted under the real key permanently unreadable.
 /// </summary>
 public class SecureKeyStoreTests
 {
@@ -113,7 +112,7 @@ public class SecureKeyStoreTests
 
         await Assert.ThrowsAsync<SecureStorageUnavailableException>(() => store.GetEncryptionKeyAsync());
 
-        // A second attempt must try storage again rather than reuse a key that was never saved.
+        // The retry must hit storage again rather than reuse the key that was never saved.
         await Assert.ThrowsAsync<SecureStorageUnavailableException>(() => store.GetEncryptionKeyAsync());
         Assert.Null(storage.StoredValue);
     }

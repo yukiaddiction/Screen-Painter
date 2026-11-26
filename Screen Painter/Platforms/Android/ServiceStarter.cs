@@ -5,15 +5,8 @@ using Android.OS;
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// Starts the rotation foreground service with the API-level split every caller used to repeat:
-/// API 26+ requires <see cref="Context.StartForegroundService(Intent)"/>, older releases only have
-/// <see cref="Context.StartService(Intent)"/>.
-///
-/// <para>
-/// Deliberately does not catch: the receivers make different decisions when a background start is
-/// refused (the watchdog records a failure and backs off, the boot receiver arms the alarm), so the
-/// exception policy stays at each call site.
-/// </para>
+/// Starts the foreground service (StartForegroundService on API 26+). Deliberately doesn't catch:
+/// each caller handles a refused background start differently (watchdog backs off, boot arms the alarm).
 /// </summary>
 internal static class ServiceStarter
 {

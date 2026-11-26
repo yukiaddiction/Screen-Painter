@@ -9,9 +9,8 @@ using Screen_Painter.Services.Storage;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The document-level persistence policy. Unlike the list repositories, a document store is
-/// configured per file: a cache may treat every bad read as "nothing stored", while a file holding
-/// user data must latch saves after a read that failed for a reason other than corruption.
+/// Per-file read-failure policy: a cache may treat any bad read as "nothing stored", but a file of
+/// user data must block saves after a non-corruption read failure so real data is never overwritten.
 /// </summary>
 public class JsonDocumentStoreTests
 {
@@ -37,10 +36,7 @@ public class JsonDocumentStoreTests
     private static JsonDocumentStore<Document> NewStore(string path, JsonDocumentStoreOptions options)
         => new(path, options, SystemFileStore.Instance, NullLogger.Instance);
 
-    /// <summary>
-    /// A filesystem whose reads fail the way a transient IO error does. Writes and moves are counted
-    /// rather than performed, so a refused save is observable as zero side effects.
-    /// </summary>
+    /// <summary>Fails reads like a transient IO error; counts writes and moves so a refused save shows as zero side effects.</summary>
     private sealed class FlakyReadStore : IFileStore
     {
         public bool FailReads { get; set; } = true;
@@ -200,7 +196,7 @@ public class JsonDocumentStoreTests
 
         await Assert.ThrowsAsync<IOException>(() => store.LoadAsync());
 
-        // A transient IO error is not corruption: nothing may be quarantined or overwritten.
+        // Not corruption, so nothing may be quarantined or overwritten.
         Assert.Equal(0, files.Moves);
         Assert.Equal(0, files.Writes);
     }

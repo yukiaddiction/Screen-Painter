@@ -8,42 +8,18 @@ using Screen_Painter.Services.Imaging;
 
 namespace Screen_Painter.Services.Cache;
 
-/// <summary>
-/// What the repeat rule is told about the pictures already shown, and the one call that records a
-/// new sighting.
-/// </summary>
 public interface IRecentImageHistory
 {
-    /// <summary>
-    /// The last <paramref name="maxEntries"/> applied pictures for a collection, newest first.
-    /// Returns an empty list when this collection has no history yet.
-    /// </summary>
+    /// <summary>Newest first; index 0 is the most recent apply.</summary>
     Task<List<ShownImage>> GetRecentShownAsync(string collectionId, int maxEntries);
 
-    /// <summary>
-    /// Records that a picture has just been applied. Called after the wallpaper service reports
-    /// success, so a failed apply never counts as "shown". Callers pass the local file path and the
-    /// stable identity is derived from it.
-    /// </summary>
+    /// <summary>Call only after a successful apply, so a failed one never counts as shown. The identity is derived from the path.</summary>
     Task RecordAppliedAsync(string collectionId, string? filePath);
 }
 
 /// <summary>
-/// Persistent memory of which pictures were applied, per collection.
-///
-/// <para>
-/// The memory has to outlive the process for two reasons. A cloud picture's cached copy is deleted
-/// after a successful apply, so nothing on disk remembers it; and Android restarts the foreground
-/// service often, so an in-memory list would forget the last rotation on every restart and let the
-/// same picture return immediately.
-/// </para>
-///
-/// <para>
-/// Entries are stored newest-first, because that ordering is what the repeat rule counts rotations
-/// with. The file lives beside <c>face_detections.json</c> in the app data directory and is written
-/// whole — the list is capped at a few dozen entries, so rewriting it is cheaper than the bookkeeping
-/// a partial update would need.
-/// </para>
+/// Per-collection memory of applied pictures, persisted because cached cloud copies are deleted after
+/// apply and Android restarts the service often. Newest-first; the small file is rewritten whole.
 /// </summary>
 public class RecentImageHistory : IRecentImageHistory
 {
@@ -121,8 +97,7 @@ public class RecentImageHistory : IRecentImageHistory
             var now = DateTime.UtcNow;
             PruneUnsafe(entries, now);
 
-            // One entry per picture: re-applying a picture moves it to the front rather than
-            // adding a second sighting, so "rotations since shown" stays a true rotation count.
+            // Re-applying moves the picture to the front instead of adding a duplicate, keeping index = rotations since shown.
             entries.RemoveAll(e => string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase));
             entries.Insert(0, new RecentImageEntry { Key = key, AppliedAtUtc = now });
 
@@ -141,10 +116,7 @@ public class RecentImageHistory : IRecentImageHistory
         }
     }
 
-    /// <summary>
-    /// Drops entries for collections that no longer exist (deleted), keeping the file from growing
-    /// without bound over the lifetime of a 24/7 service.
-    /// </summary>
+    /// <summary>Drops deleted collections so the file can't grow without bound in a 24/7 service.</summary>
     public async Task PruneToValidIdsAsync(IEnumerable<string> validIds)
     {
         if (validIds == null)
@@ -204,10 +176,8 @@ public class RecentImageHistory : IRecentImageHistory
                 var loaded = JsonSerializer.Deserialize<Dictionary<string, List<RecentImageEntry>>>(json);
                 if (loaded != null)
                 {
-                    // System.Text.Json rebuilds the dictionary with its default case-sensitive
-                    // comparer. Collection ids are compared case-insensitively everywhere else, so
-                    // without this a differently-cased id silently starts a second history and the
-                    // repeat rule forgets what it had just shown.
+                    // System.Text.Json deserializes with a case-sensitive comparer; ids are case-insensitive
+                    // elsewhere, so without this a differently-cased id would start a second history.
                     _state = new Dictionary<string, List<RecentImageEntry>>(loaded, StringComparer.OrdinalIgnoreCase);
                     return _state;
                 }
@@ -215,7 +185,7 @@ public class RecentImageHistory : IRecentImageHistory
         }
         catch (Exception ex)
         {
-            // A corrupt file must not stop wallpaper rotation; start over instead.
+            // A corrupt file must not stop rotation; start over.
             _logger.LogWarning(ex, "Recent-image history could not be read — starting fresh");
         }
 
@@ -225,8 +195,7 @@ public class RecentImageHistory : IRecentImageHistory
 
     private void SaveUnsafe(Dictionary<string, List<RecentImageEntry>> state)
     {
-        // Written to a temporary name and moved into place: a write that dies halfway used to leave
-        // a truncated file that the next start read as corrupt, losing every collection's history.
+        // Temp file + move: a write dying halfway used to leave a truncated file and lose every history.
         var tmpPath = _filePath + ".tmp";
         try
         {
@@ -246,7 +215,7 @@ public class RecentImageHistory : IRecentImageHistory
             }
             catch
             {
-                // Best effort only — the temp file is harmless if it outlives this failed save.
+                // Best effort; a leftover temp file is harmless.
             }
 
             _logger.LogWarning(ex, "Recent-image history could not be saved");

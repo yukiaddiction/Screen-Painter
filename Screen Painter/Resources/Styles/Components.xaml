@@ -4,22 +4,8 @@
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
 
-    <!--
-      Components.xaml — the shared component set for the tabbed redesign.
-
-      Two idioms live here and nowhere else:
-        · Canvas components (Bento*, Canvas*, Glass*, Clock*) are painted over photographs,
-          so they are deliberately theme-independent: a white label on a photo is legible in
-          both themes, and switching the gallery to a light surface would break it.
-        · Material components (Material*, DayChip, *Action) are the Flat 2.0 controls used by
-          the Rotate and Settings tabs, and follow the app theme like every other control.
-      Both draw from the same palette (Colors.xaml) and the same radius/spacing scale
-      (Layouts.xaml), which is what keeps the three stacks looking like one app.
-    -->
-
-    <!-- ============================================================
-         BENTO CARDS (Browse + Gallery canvas)
-         ============================================================ -->
+    <!-- Canvas components (Bento*, Canvas*, Glass*, Clock*) sit on photos and are deliberately
+         theme-independent; Material components follow the app theme. -->
 
     <Style x:Key="BentoCard" TargetType="Border">
         <Setter Property="Padding" Value="0" />
@@ -32,7 +18,6 @@
         </Setter>
     </Style>
 
-    <!-- Bottom scrim: keeps the minimal metadata legible over any photograph -->
     <Style x:Key="BentoScrim" TargetType="BoxView">
         <Setter Property="InputTransparent" Value="True" />
         <Setter Property="VerticalOptions" Value="End" />
@@ -47,7 +32,6 @@
         </Setter>
     </Style>
 
-    <!-- Top scrim: keeps the lock-screen clock legible over a bright picture -->
     <Style x:Key="TopScrim" TargetType="BoxView">
         <Setter Property="InputTransparent" Value="True" />
         <Setter Property="VerticalOptions" Value="Start" />
@@ -76,7 +60,6 @@
         <Setter Property="MaxLines" Value="1" />
     </Style>
 
-    <!-- Small translucent badge floated on a photo (override dot, folder count) -->
     <Style x:Key="CanvasBadge" TargetType="Border">
         <Setter Property="Padding" Value="6,2" />
         <Setter Property="BackgroundColor" Value="{StaticResource CanvasChipFill}" />
@@ -93,10 +76,6 @@
         <Setter Property="TextColor" Value="{StaticResource GlassText}" />
     </Style>
 
-    <!-- ============================================================
-         CANVAS CHROME (headers, icon buttons)
-         ============================================================ -->
-
     <Style x:Key="CanvasHeaderTitle" TargetType="Label">
         <Setter Property="FontSize" Value="{StaticResource PageTitleFontSize}" />
         <Setter Property="FontAttributes" Value="Bold" />
@@ -108,7 +87,6 @@
         <Setter Property="TextColor" Value="{StaticResource DarkSecondaryText}" />
     </Style>
 
-    <!-- Square transparent icon button living on the canvas -->
     <Style x:Key="CanvasIconButton" TargetType="Button">
         <Setter Property="BackgroundColor" Value="Transparent" />
         <Setter Property="TextColor" Value="{StaticResource DarkPrimaryText}" />
@@ -120,7 +98,6 @@
         <Setter Property="HeightRequest" Value="{StaticResource RoundIconButtonSize}" />
     </Style>
 
-    <!-- Accent circular call-to-action (Add collection) -->
     <Style x:Key="CanvasFab" TargetType="Button">
         <Setter Property="BackgroundColor" Value="{StaticResource DarkAccent}" />
         <Setter Property="TextColor" Value="{StaticResource DarkPrimaryText}" />
@@ -133,11 +110,7 @@
         <Setter Property="HeightRequest" Value="{StaticResource RoundIconButtonSize}" />
     </Style>
 
-    <!-- ============================================================
-         GLASS DOCK (Full-Screen Preview)
-         MAUI has no backdrop blur, so "glass" is composed: a low-alpha
-         white fill, a hairline light stroke, and a soft drop shadow.
-         ============================================================ -->
+    <!-- MAUI has no backdrop blur, so glass is faked: low-alpha white fill, hairline stroke, soft shadow. -->
 
     <Style x:Key="GlassDock" TargetType="Border">
         <Setter Property="BackgroundColor" Value="{StaticResource GlassFill}" />
@@ -188,12 +161,6 @@
         <Setter Property="TextColor" Value="{StaticResource GlassText}" />
     </Style>
 
-    <!-- ============================================================
-         MATERIAL / FLAT 2.0 (Rotate + Settings)
-         Flat surfaces: a single hairline border carries the edge, and
-         no drop shadows are used anywhere in these stacks.
-         ============================================================ -->
-
     <Style x:Key="MaterialSection" TargetType="Border">
         <Setter Property="Padding" Value="{StaticResource CardPadding}" />
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}" />
@@ -206,7 +173,6 @@
         </Setter>
     </Style>
 
-    <!-- Outlined field container: the border draws the field, the Entry stays bare -->
     <Style x:Key="MaterialField" TargetType="Border">
         <Setter Property="Padding" Value="14,0" />
         <Setter Property="HeightRequest" Value="{StaticResource MaterialFieldHeight}" />
@@ -251,7 +217,7 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
     </Style>
 
-    <!-- Weekday filter chip: 48dp round touch target, accent when selected -->
+    <!-- 48dp round touch target. -->
     <Style x:Key="DayChip" TargetType="Border">
         <Setter Property="WidthRequest" Value="{StaticResource SmallIconButtonSize}" />
         <Setter Property="HeightRequest" Value="{StaticResource SmallIconButtonSize}" />
@@ -272,10 +238,6 @@
         <Setter Property="VerticalOptions" Value="Center" />
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
     </Style>
-
-    <!-- ============================================================
-         ACTIONS
-         ============================================================ -->
 
     <Style x:Key="PrimaryAction" TargetType="Button">
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
@@ -316,7 +278,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
     </Style>
 
-    <!-- Info pill used on rotation rows (target / schedule / next run) -->
     <Style x:Key="StatusPill" TargetType="Border">
         <Setter Property="Padding" Value="{StaticResource PillPaddingCompact}" />
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />

@@ -12,8 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// One cached detection outcome. <see cref="DetectionKey"/> is the stable image identity (never a
-/// local file path), and the cached dimensions are part of the key.
+/// One cached detection. Its key is the composed key from <see cref="FaceDetectionCache.BuildKey"/>,
+/// built on the stable image identity rather than a local file path.
 /// </summary>
 public class FaceDetectionEntry
 {
@@ -45,9 +45,9 @@ public class FaceDetectionEntry
 }
 
 /// <summary>
-/// Persistent store of face detection outcomes, so a wallpaper is analysed once and every later
-/// apply is a cache hit. This is the "learning" the feature relies on: the app accumulates
-/// knowledge of which images contain a face and where, instead of re-inferring on every rotation.
+/// Persistent store of face detections, so each picture is analysed once and later applies are cache
+/// hits. Held in memory behind one async gate, indexed both by composed key and by caller key, and
+/// written to disk compactly with a 5-second debounce so a burst of detections costs one rewrite.
 /// </summary>
 public class FaceDetectionCache
 {
@@ -57,42 +57,20 @@ public class FaceDetectionCache
     private readonly int _maxEntries;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    /// <summary>
-    /// The whole cache in memory, keyed by the composed detection key. Lookups used to walk a list
-    /// entry by entry under the lock; the dictionary makes the common exact-key hit independent of
-    /// how many pictures have been learned.
-    /// </summary>
     private Dictionary<string, FaceDetectionEntry>? _entries;
 
-    /// <summary>
-    /// The same entries grouped by the caller's detection key, so
-    /// <see cref="TryGetArbitrarySizeAsync"/> can find every variant of one picture without a scan.
-    /// </summary>
     private Dictionary<string, List<FaceDetectionEntry>>? _entriesByCallerKey;
 
-    /// <summary>
-    /// Set when the last load failed for a reason other than corruption; saves are refused while it
-    /// is set, so an unreadable file is never overwritten with partial data.
-    /// </summary>
     private bool _loadFailed;
 
-    /// <summary>Detections currently running, so a second caller for the same picture joins instead of repeating it.</summary>
     private readonly ConcurrentDictionary<string, Task<FaceDetectionResult?>> _inFlight = new();
 
-    /// <summary>
-    /// Writes are coalesced: one delayed write folds a batch of new detections into a single file
-    /// rewrite instead of one rewrite per picture.
-    /// </summary>
     private static readonly TimeSpan SaveDebounce = TimeSpan.FromSeconds(5);
 
     private bool _dirty;
     private DateTime _lastSaveUtc = DateTime.MinValue;
     private CancellationTokenSource? _pendingSave;
 
-    /// <summary>
-    /// Compact on purpose: this file is read by the app, not by a person, and the indentation only
-    /// made every debounced rewrite larger.
-    /// </summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
     public FaceDetectionCache(string filePath, ILogger logger, TimeSpan ttl, int maxEntries)
@@ -103,7 +81,10 @@ public class FaceDetectionCache
         _maxEntries = maxEntries;
     }
 
-    /// <summary>Composes the stable cache key for a detection target.</summary>
+    /// <summary>
+    /// Composes "{identity}|{w}x{h}|{model}"; size and model are in the key so a different decode or a
+    /// bumped model never reuses stale geometry.
+    /// </summary>
     public static string BuildKey(string detectionKey, int imageWidth, int imageHeight, string modelVersion)
     {
         if (string.IsNullOrEmpty(detectionKey))
@@ -113,8 +94,8 @@ public class FaceDetectionCache
     }
 
     /// <summary>
-    /// Returns the cached detection for this image, running the detector once on a miss. Detection
-    /// is best-effort by contract: every failure resolves to <c>null</c> instead of propagating.
+    /// Returns the cached detection, running the detector once on a miss. Concurrent callers for the
+    /// same picture share one in-flight detection instead of running the model twice.
     /// </summary>
     public async Task<FaceDetectionResult?> GetOrDetectAsync(
         string detectionKey,
@@ -127,14 +108,11 @@ public class FaceDetectionCache
         if (hit != null)
             return hit;
 
-        // A SAF document URI is not a filesystem path, so File.Exists cannot prove it readable; the
-        // detector opens it through the content resolver and reports failure itself.
+        // File.Exists cannot vouch for a SAF URI; the detector opens it via the content resolver instead.
         if (string.IsNullOrEmpty(imagePath) || (!ImageKey.IsContentUri(imagePath) && !File.Exists(imagePath)))
             return null;
 
-        // Two callers can ask for the same picture at the same moment (a fast apply racing the
-        // cache refill). They share one detection instead of running the model twice over the same
-        // bitmap and writing the result twice.
+        // Single-flight: the first caller registers a task, later callers await it; a lost TryAdd race retries.
         string flightKey = detectionKey + "|" + FaceDetectorModel.Version;
         while (true)
         {
@@ -164,6 +142,7 @@ public class FaceDetectionCache
         }
     }
 
+    /// <summary>Runs the detector under the configured timeout; any failure becomes <c>null</c> and is not cached.</summary>
     private async Task<FaceDetectionResult?> DetectAndStoreAsync(
         string detectionKey,
         string imagePath,
@@ -171,8 +150,7 @@ public class FaceDetectionCache
         IFaceDetector detector,
         CancellationToken cancellationToken)
     {
-        // The minimum-size gate only applies to real files. A content URI has no FileInfo; the
-        // provider's stream is the only way to measure it and the detector already bounds the work.
+        // Content URIs have no FileInfo, so the minimum-size gate applies to real files only.
         if (!ImageKey.IsContentUri(imagePath))
         {
             try
@@ -208,8 +186,7 @@ public class FaceDetectionCache
             return null;
         }
 
-        // A detector that measured nothing is a failure, not an empty result: caching it would
-        // permanently suppress detection for this image.
+        // Measuring nothing is a failure, not "no faces"; caching it would suppress detection for good.
         if (detected == null || !detected.IsUsable)
             return null;
 
@@ -221,8 +198,8 @@ public class FaceDetectionCache
     }
 
     /// <summary>
-    /// Looks up a detection when the caller does not know the cached dimensions yet; the model
-    /// version is part of the match, so a bumped model re-detects instead of reusing old geometry.
+    /// Lookup for when the caller doesn't know the decoded size yet: the newest unexpired entry of
+    /// any size for this picture and model version.
     /// </summary>
     public async Task<FaceDetectionResult?> TryGetArbitrarySizeAsync(string detectionKey, string modelVersion)
     {
@@ -314,14 +291,12 @@ public class FaceDetectionCache
         }
     }
 
-    /// <summary>Drops every cached detection. Used when the model or its tunables change.</summary>
     public async Task ClearAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            // Nothing may be cleared while the previous contents could not be read: the save below
-            // would replace a file that may still be recoverable with an empty list.
+            // After an unread (not corrupt) file, clearing would overwrite possibly recoverable data.
             if (_loadFailed)
                 return;
 
@@ -351,11 +326,7 @@ public class FaceDetectionCache
         }
     }
 
-    /// <summary>
-    /// Writes any detection the debounce window is still holding. Called when the app stops: Android
-    /// may kill a stopped process, and the last few seconds of learned detections would otherwise be
-    /// lost for nothing.
-    /// </summary>
+    /// <summary>Writes whatever the debounce is holding; Android may kill a stopped app before the timer fires.</summary>
     public async Task FlushAsync()
     {
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -380,8 +351,8 @@ public class FaceDetectionCache
         };
 
     /// <summary>
-    /// The cache read under the gate. Readers hold the gate until they have their answer, so a
-    /// lookup cannot enumerate a list that a concurrent store is mutating.
+    /// Lazily loads the file; the caller must hold the gate. Corrupt JSON is quarantined and the cache
+    /// starts empty; any other read error returns empty for now and blocks saves until a retry succeeds.
     /// </summary>
     private async Task<Dictionary<string, FaceDetectionEntry>> LoadUnlockedAsync()
     {
@@ -396,8 +367,7 @@ public class FaceDetectionCache
                 var parsed = JsonSerializer.Deserialize<List<FaceDetectionEntry>>(json);
                 if (parsed != null)
                 {
-                    // Entries from a different model cannot answer this build's questions, so they
-                    // are dropped on load rather than lingering and matching by prefix.
+                    // Detections from another model version can never match, so they are dropped on load.
                     int dropped = parsed.RemoveAll(e =>
                         e == null || !string.Equals(e.ModelVersion, FaceDetectorModel.Version, StringComparison.Ordinal));
                     if (dropped > 0)
@@ -420,10 +390,7 @@ public class FaceDetectionCache
         }
         catch (Exception ex)
         {
-            // Not corruption: a locked or briefly unreadable file must not cost every cached
-            // detection. Answer this call with nothing and keep the file; the next call retries the
-            // read instead of quarantining good data because one IO moment failed. Saves stay blocked
-            // until that retry succeeds, so this cannot silently overwrite the unread file.
+            // A transient IO failure must not quarantine good data: leave _entries null so the next call retries.
             _logger?.LogError(ex, "Failed to read face detection cache — retrying later");
             _loadFailed = true;
             return new Dictionary<string, FaceDetectionEntry>(StringComparer.Ordinal);
@@ -443,7 +410,7 @@ public class FaceDetectionCache
             if (entry == null || string.IsNullOrEmpty(entry.DetectionKey))
                 continue;
 
-            // One row per key is the invariant, but an older file can hold two: keep the newest.
+            // Older files can hold duplicate keys; keep the newest.
             if (!index.TryGetValue(entry.DetectionKey, out var existing) ||
                 entry.DetectedAtUtc > existing.DetectedAtUtc)
             {
@@ -488,12 +455,12 @@ public class FaceDetectionCache
             _entries.Remove(key);
     }
 
+    /// <summary>Caps the cache at the newest <c>_maxEntries</c> detections.</summary>
     private void PruneUnlocked()
     {
         if (_entries == null || _maxEntries <= 0 || _entries.Count <= _maxEntries)
             return;
 
-        // Newest first, so the least recently detected entries fall off first.
         var keep = _entries.Values
             .OrderByDescending(e => e.DetectedAtUtc)
             .Take(_maxEntries)
@@ -506,11 +473,6 @@ public class FaceDetectionCache
         _entries = pruned;
     }
 
-    /// <summary>
-    /// Regroups the entries by the caller's detection key. The composed key ends with
-    /// "|{width}x{height}|{model}", which is reproducible from the entry itself, so the caller's
-    /// key is the remainder before that suffix.
-    /// </summary>
     private void RebuildCallerKeyIndexUnlocked()
     {
         var index = new Dictionary<string, List<FaceDetectionEntry>>(StringComparer.Ordinal);
@@ -536,6 +498,10 @@ public class FaceDetectionCache
         _entriesByCallerKey = index;
     }
 
+    /// <summary>
+    /// Recovers the caller's identity by stripping the "|{w}x{h}|{model}" suffix, which is rebuilt
+    /// from the entry's own fields; an entry whose key doesn't end that way is skipped.
+    /// </summary>
     private static string GetCallerKey(FaceDetectionEntry entry)
     {
         if (string.IsNullOrEmpty(entry.DetectionKey))
@@ -551,7 +517,7 @@ public class FaceDetectionCache
         return entry.DetectionKey.Substring(0, entry.DetectionKey.Length - suffix.Length);
     }
 
-    /// <summary>Arms the one debounce timer. A second store inside the window joins it.</summary>
+    /// <summary>Arms the single debounce timer; stores inside the window join it.</summary>
     private void ScheduleSaveLocked()
     {
         if (_pendingSave != null)
@@ -560,8 +526,7 @@ public class FaceDetectionCache
         var cts = new CancellationTokenSource();
         _pendingSave = cts;
 
-        // Not awaited on purpose: the store that scheduled it must not wait five seconds for a save
-        // whose whole point is not to run yet. FlushAfterDebounceAsync disposes the source.
+        // Fire-and-forget so the store doesn't wait out the debounce; the callee disposes the source.
         _ = FlushAfterDebounceAsync(cts);
     }
 
@@ -593,7 +558,7 @@ public class FaceDetectionCache
         pending?.Cancel();
     }
 
-    /// <summary>Writes the cache if it holds unsaved work. The caller holds the gate.</summary>
+    /// <summary>Caller holds the gate. Cancels any pending debounced save, then writes if dirty.</summary>
     private async Task FlushLockedAsync()
     {
         CancelPendingSaveLocked();
@@ -608,10 +573,12 @@ public class FaceDetectionCache
         }
     }
 
+    /// <summary>
+    /// Atomic write via a temp file. Refused while the last load failed, so an unread file is never
+    /// replaced by only what this session knows.
+    /// </summary>
     private async Task<bool> SaveUnlockedAsync()
     {
-        // A read failure that was not corruption left data nobody could read. Saving now would
-        // replace it with only what this session knows, so writes wait for a successful reload.
         if (_loadFailed)
         {
             _logger?.LogWarning("Skipping face detection cache save — the previous read failed and the file was not overwritten");
@@ -640,7 +607,7 @@ public class FaceDetectionCache
             }
             catch
             {
-                // File.Replace can fail on some filesystems; an overwriting move still lands.
+                // File.Replace fails on some filesystems; an overwriting move still lands.
                 File.Move(tmpPath, _filePath, overwrite: true);
             }
 

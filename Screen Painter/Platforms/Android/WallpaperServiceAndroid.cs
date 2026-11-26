@@ -13,6 +13,7 @@ using Screen_Painter.Models;
 
 namespace Screen_Painter.Platforms.Android;
 
+/// <summary>Decodes, frames and applies wallpapers through WallpaperManager; applies are serialised process-wide.</summary>
 public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 {
     private static readonly SemaphoreSlim WallpaperSemaphore = new(1, 1);
@@ -52,26 +53,17 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     {
         try
         {
-            // Application.Context, not the current activity: this runs on a background thread and
-            // is called by the foreground service. Holding an activity reference from there is how
-            // the logcat "JNI ERROR: invalid global reference" appeared when the activity was
-            // destroyed mid-apply.
+            // Not the current activity: holding one from this background thread caused "JNI ERROR:
+            // invalid global reference" when the activity was destroyed mid-apply.
             var context = global::Android.App.Application.Context;
             var wallpaperManager = WallpaperManager.GetInstance(context);
             if (wallpaperManager == null)
                 return false;
 
-            // The wallpaper surface (launcher + lock screen) is authored in the
-            // device's natural portrait orientation. DisplayMetrics reflects the
-            // CURRENT orientation, which can be landscape while a landscape-locked
-            // app is foregrounded — using it directly would produce a landscape
-            // bitmap that overflows when the user returns to a portrait screen.
             var (screenWidth, screenHeight) = GetNaturalWallpaperSize(context);
 
-            // Only the full-screen frame has to stay alive until the wallpaper manager has taken
-            // its copy: the decoded source is released the moment the frame exists. Holding both
-            // through SetBitmap kept a decoded picture, the frame and the manager's own copy of the
-            // frame alive together — three full-screen bitmaps at the peak of an apply.
+            // Release the decoded source as soon as the frame exists; keeping it through SetBitmap
+            // meant three full-screen bitmaps alive at peak (source, frame, manager's copy).
             Bitmap framedBitmap;
             using (var originalBitmap = DecodeBitmapWithSubsampling(context, imagePath, screenWidth, screenHeight))
             {
@@ -98,8 +90,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         {
             _logger.LogError(ex, "Wallpaper apply failed for {Target}", targetScreen);
 
-            // Only an explicit user action may open the system chooser. A background rotation must
-            // fail quietly instead of dropping a window on top of whatever the user is doing.
+            // Background rotations fail quietly rather than popping a chooser over whatever the user is doing.
             if (isUserInitiated)
                 TryFallbackWallpaperChooser();
 
@@ -110,7 +101,8 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     /// <summary>
     /// Portrait-normalised full physical display size: uses MaximumWindowMetrics (API 30+) or
     /// GetRealMetrics (API 24-29) so the wallpaper canvas matches the full screen size reported by
-    /// MAUI's DeviceDisplay in AutoFramingService (Resources.DisplayMetrics omits system bars on API 30+).
+    /// MAUI's DeviceDisplay in AutoFramingService (Resources.DisplayMetrics omits system bars on API 30+),
+    /// normalised via <see cref="Services.Imaging.WallpaperSurfaceSize"/> so auto-framing resolves the same surface.
     /// </summary>
     private static (int width, int height) GetNaturalWallpaperSize(Context context)
     {
@@ -164,8 +156,6 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             }
         }
 
-        // Normalize to portrait so a landscape configuration cannot produce an
-        // overflowing wallpaper bitmap.
         var natural = Services.Imaging.WallpaperSurfaceSize.NormalizeToPortrait(width, height);
         if (natural.width <= 0 || natural.height <= 0)
             return (AppConstants.FallbackDisplayWidth, AppConstants.FallbackDisplayHeight);
@@ -173,13 +163,16 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         return natural;
     }
 
+    /// <summary>
+    /// Never falls back to the unflagged SetBitmap on API 24+: it overwrites both screens, so a failed
+    /// single-screen set would silently replace the user's other wallpaper.
+    /// </summary>
     private bool SetWallpaperOnManager(WallpaperManager wallpaperManager, Bitmap bitmap, TargetScreen targetScreen)
     {
 #pragma warning disable CA1416
         if (!OperatingSystem.IsAndroidVersionAtLeast(24))
         {
-            // Below API 24 there are no per-target flags; the unflagged call is the only one that
-            // exists and it sets both screens. Callers asking for a single screen cannot be honoured.
+            // No per-target flags below API 24: the only call sets both screens regardless of target.
             try
             {
                 wallpaperManager.SetBitmap(bitmap);
@@ -225,9 +218,6 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
         catch (Exception ex)
         {
-            // Deliberately no unflagged SetBitmap fallback: that call overwrites BOTH screens, so a
-            // failure to set one screen would silently replace the other one too. Reporting the
-            // failure is honest; overwriting a wallpaper the user chose is not.
             _logger.LogWarning(ex, "Flagged SetBitmap failed for {Target}", targetScreen);
             return false;
         }
@@ -249,9 +239,8 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     }
 
     /// <summary>
-    /// Opens the system wallpaper chooser. Only ever called for an explicit user action: starting
-    /// an activity from a background rotation pops a window over whatever the user was doing (or is
-    /// silently blocked), which is why it is no longer a fallback for the automatic path.
+    /// User-initiated applies only: from a background rotation, starting an activity either pops over
+    /// whatever the user is doing or is silently blocked.
     /// </summary>
     private void TryFallbackWallpaperChooser()
     {
@@ -260,7 +249,6 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
             var activity = Platform.CurrentActivity;
             if (activity == null)
             {
-                // No foreground activity: there is nobody to show a chooser to.
                 _logger.LogDebug("Wallpaper chooser fallback skipped — app is not in the foreground");
                 return;
             }
@@ -275,13 +263,12 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
     }
 
+    /// <summary>Smallest power-of-two sample size that brings each dimension below twice its target.</summary>
     private static int CalculateInSampleSize(int width, int height, int reqWidth, int reqHeight)
     {
         int inSampleSize = 1;
 
-        // Downscale if EITHER dimension exceeds the target. Using the original
-        // both-dimensions condition would decode a panoramic (e.g. 20000x800)
-        // image at full resolution and risk OutOfMemoryError.
+        // EITHER dimension, not both: otherwise a panorama like 20000x800 decodes at full size and risks OOM.
         if (height > reqHeight || width > reqWidth)
         {
             int halfHeight = height / 2;
@@ -300,9 +287,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     {
         try
         {
-            // EXIF orientation is applied after decoding, so the sampling budget is chosen for the
-            // size the bitmap will actually have: a portrait photo stored as landscape pixels swaps
-            // its sides when it is rotated upright.
+            // Sample size is computed on the EXIF-rotated size, since rotating upright swaps the sides.
             var (orientedWidth, orientedHeight, orientation, opened) =
                 AndroidBitmapLoader.ReadOrientedSize(context, imagePath,
                     ex => _logger.LogDebug(ex, "Could not open the wallpaper image stream"));
@@ -320,6 +305,7 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
         }
     }
 
+    /// <summary>Renders the source onto a screen-sized black canvas using centre-crop plus the user's zoom and offset.</summary>
     private static Bitmap ApplyDeviceFullScreenFraming(Bitmap source, ImageFramingConfig config, int targetWidth, int targetHeight)
     {
         if (targetWidth <= 0) targetWidth = source.Width;
@@ -332,15 +318,17 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 
         canvas.DrawColor(global::Android.Graphics.Color.Black);
 
+        // Cover scale: the larger axis ratio makes the image fill the screen with no bars.
         float scaleX = (float)targetWidth / source.Width;
         float scaleY = (float)targetHeight / source.Height;
         float baseScale = Math.Max(scaleX, scaleY);
 
-        // Same rule as the calculator: a non-finite or sub-1 zoom means "no zoom". A NaN here
-        // reaches Skia as a NaN matrix and renders nothing at all.
+        // Non-finite or sub-1 zoom means "no zoom" (as in the framing calculator); a NaN would reach
+        // Skia as a NaN matrix and render nothing.
         float userScale = double.IsFinite(config.Scale) && config.Scale > 1.0 ? (float)config.Scale : 1f;
         float finalScale = baseScale * userScale;
 
+        // Centre the scaled image, then shift by the user's pixel offset.
         float dx = (targetWidth - (source.Width * finalScale)) / 2f + (float)config.OffsetX;
         float dy = (targetHeight - (source.Height * finalScale)) / 2f + (float)config.OffsetY;
 

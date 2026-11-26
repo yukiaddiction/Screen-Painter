@@ -6,6 +6,10 @@ using System.Text.Json.Serialization;
 
 namespace Screen_Painter.Models;
 
+/// <summary>
+/// A persisted rotation collection. [JsonIgnore] members are Browse view state; preview cells hold
+/// thumbnail paths, never original pictures. A manual per-image framing override beats auto-framing.
+/// </summary>
 public class WallpaperCollection : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -51,6 +55,10 @@ public class WallpaperCollection : INotifyPropertyChanged
     public bool TriggersMigrated { get => _triggersMigrated; set { if (_triggersMigrated != value) { _triggersMigrated = value; OnPropertyChanged(); } } }
     private bool _triggersMigrated;
 
+    /// <summary>
+    /// One-time upgrade from the legacy single <see cref="Trigger"/> value to the independent trigger
+    /// flags, applied only when no flag has been set yet.
+    /// </summary>
     public void MigrateTriggerIfNeeded()
     {
         if (_triggersMigrated)
@@ -97,19 +105,10 @@ public class WallpaperCollection : INotifyPropertyChanged
     public ImageFramingConfig FramingConfig { get => _framingConfig; set { if (_framingConfig != value) { _framingConfig = value; OnPropertyChanged(); } } }
     private ImageFramingConfig _framingConfig = new();
 
-    /// <summary>
-    /// When enabled, each wallpaper is analysed once for a face and the placement is adjusted for
-    /// the device's real screen before applying. A manual per-image override still takes priority.
-    /// </summary>
     [JsonPropertyName("autoFramingEnabled")]
     public bool AutoFramingEnabled { get => _autoFramingEnabled; set { if (_autoFramingEnabled != value) { _autoFramingEnabled = value; OnPropertyChanged(); } } }
     private bool _autoFramingEnabled;
 
-    /// <summary>
-    /// When enabled, a picture that was applied within the last few rotations or the last hour is
-    /// passed over in favour of another one. A folder too small to satisfy the window falls back to
-    /// its least recently shown picture rather than failing to rotate.
-    /// </summary>
     [JsonPropertyName("avoidRecentRepeats")]
     public bool AvoidRecentRepeats { get => _avoidRecentRepeats; set { if (_avoidRecentRepeats != value) { _avoidRecentRepeats = value; OnPropertyChanged(); } } }
     private bool _avoidRecentRepeats = true;
@@ -121,22 +120,18 @@ public class WallpaperCollection : INotifyPropertyChanged
     [JsonIgnore]
     public string? PreviewImageSource => PreviewImagePath;
 
-    /// <summary>Cell 1 of the Browse collage; a thumbnail path, never the original picture.</summary>
     [JsonIgnore]
     public string? Preview1 { get => _preview1; set => SetPreview(ref _preview1, value, nameof(Preview1), nameof(HasPreview1)); }
     private string? _preview1;
 
-    /// <summary>Cell 2 of the Browse collage; a thumbnail path, never the original picture.</summary>
     [JsonIgnore]
     public string? Preview2 { get => _preview2; set => SetPreview(ref _preview2, value, nameof(Preview2), nameof(HasPreview2)); }
     private string? _preview2;
 
-    /// <summary>Cell 3 of the Browse collage; a thumbnail path, never the original picture.</summary>
     [JsonIgnore]
     public string? Preview3 { get => _preview3; set => SetPreview(ref _preview3, value, nameof(Preview3), nameof(HasPreview3)); }
     private string? _preview3;
 
-    /// <summary>Cell 4 of the Browse collage; a thumbnail path, never the original picture.</summary>
     [JsonIgnore]
     public string? Preview4 { get => _preview4; set => SetPreview(ref _preview4, value, nameof(Preview4), nameof(HasPreview4)); }
     private string? _preview4;
@@ -163,7 +158,6 @@ public class WallpaperCollection : INotifyPropertyChanged
     [JsonIgnore]
     public bool ShowPlaceholder => !_isPreviewLoading && !HasPreview;
 
-    /// <summary>Sets one collage cell and raises the visibility flags derived from it.</summary>
     private void SetPreview(ref string? field, string? value, string previewProperty, string hasProperty)
     {
         if (field == value)
@@ -176,10 +170,6 @@ public class WallpaperCollection : INotifyPropertyChanged
         OnPropertyChanged(nameof(ShowPlaceholder));
     }
 
-    /// <summary>
-    /// Height of this collection's tile in the Browse bento grid, assigned by the view model from
-    /// its position so the grid can alternate tall and short rows. Presentation only.
-    /// </summary>
     [JsonIgnore]
     public double BentoTileHeight
     {

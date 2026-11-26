@@ -8,9 +8,8 @@ using Screen_Painter.Services;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The read-failure policy of the JSON repositories. The defect these tests pin: every failure —
-/// including a transient filesystem error — was treated as "the file is corrupt", the file was
-/// moved aside, and the next save wrote a fresh list over the user's real data.
+/// Read-failure policy of the JSON repositories. Guards against a transient IO error being treated as
+/// corruption, which moved the file aside and let the next save overwrite the user's real data.
 /// </summary>
 public class JsonFileRepositoryTests
 {
@@ -34,7 +33,6 @@ public class JsonFileRepositoryTests
         });
     }
 
-    /// <summary>A store whose reads fail the way a transient filesystem error does.</summary>
     private sealed class FailingReadStore : IFileStore
     {
         public int Writes { get; private set; }

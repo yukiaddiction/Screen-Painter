@@ -67,7 +67,7 @@ public class TriggerMigrationTests
         var collection = new WallpaperCollection { Trigger = TriggerType.ScreenAwake };
 
         collection.MigrateTriggerIfNeeded();
-        // Flip a flag off, then migrate again — should NOT re-derive because already migrated.
+        // A user's later change must survive a re-run instead of being re-derived from the legacy trigger.
         collection.IsScreenAwakeEnabled = false;
         collection.MigrateTriggerIfNeeded();
 

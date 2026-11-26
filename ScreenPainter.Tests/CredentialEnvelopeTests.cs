@@ -7,8 +7,8 @@ using Screen_Painter.Services.Security;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The credential envelope. The defect: SP1 used the master key directly for both AES and HMAC and
-/// did not authenticate the IV.
+/// Credential envelope format. SP2 exists because SP1 used the master key directly for both AES and
+/// HMAC and left the IV unauthenticated; SP1 must remain readable.
 /// </summary>
 public class CredentialEnvelopeTests
 {
@@ -54,8 +54,7 @@ public class CredentialEnvelopeTests
     [Fact]
     public void ATamperedIv_IsRejected()
     {
-        // SP1 authenticated only the ciphertext, so flipping the IV still verified and changed the
-        // first plaintext block. SP2 authenticates the IV with the ciphertext.
+        // Under SP1 a flipped IV still verified and silently altered the first plaintext block.
         var master = Master();
         var envelope = CredentialEnvelope.Encrypt(master, "secret");
         var bytes = Convert.FromBase64String(envelope.Substring(CredentialEnvelope.PrefixV2.Length));
@@ -99,7 +98,7 @@ public class CredentialEnvelopeTests
         Assert.False(CredentialEnvelope.IsEnvelope(null));
     }
 
-    /// <summary>An envelope written by the previous version, reproduced exactly.</summary>
+    /// <summary>Byte-for-byte copy of the SP1 writer, kept so the legacy read path stays tested after the writer is gone.</summary>
     private static string LegacyEncrypt(byte[] masterKey, string plainText)
     {
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
@@ -135,8 +134,7 @@ public class CredentialEnvelopeTests
     [Fact]
     public void ALegacyEnvelope_IsStillReadable()
     {
-        // Accounts saved before the key split must keep working; dropping SP1 would make every
-        // stored credential unreadable.
+        // Dropping SP1 support would make every credential saved before the key split unreadable.
         var master = Master();
         var legacy = LegacyEncrypt(master, "old-password");
 

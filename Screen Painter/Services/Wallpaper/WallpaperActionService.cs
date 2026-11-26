@@ -33,8 +33,7 @@ public class WallpaperActionService : IWallpaperActionService
             return WallpaperApplyOutcome.NoImage;
 
         var framing = await _framingOverrides.ResolveFramingAsync(collection, imageIdentifier);
-        // isUserInitiated: this path always comes from a tap, so the system chooser fallback is
-        // allowed should the direct apply fail.
+        // Always from a tap, so the system chooser fallback is allowed if the direct apply fails.
         bool applied = await _wallpaperService.ApplyWallpaperAsync(
             imageIdentifier, collection.Target, framing, isUserInitiated: true);
 
@@ -44,16 +43,14 @@ public class WallpaperActionService : IWallpaperActionService
             return WallpaperApplyOutcome.Failed;
         }
 
-        // A hand-picked wallpaper joins the repeat memory too, so the automatic rotation does not
-        // put the same picture straight back on screen.
+        // Hand-picked wallpapers count too, so rotation doesn't put the same picture straight back.
         try
         {
             await _recentHistory.RecordAppliedAsync(collection.Id, imageIdentifier);
         }
         catch (Exception ex)
         {
-            // The wallpaper is already on the device; failing to remember it is not a failure to
-            // apply, so it must not turn into an error alert.
+            // Already applied; a history failure must not become an error alert.
             _logger?.LogWarning(ex, "Failed to record the applied wallpaper for {CollectionId}", collection.Id);
         }
 

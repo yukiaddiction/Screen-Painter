@@ -11,7 +11,6 @@
 
     <Grid RowDefinitions="Auto, *">
 
-        <!-- Page header: the same frame as the other two tab roots -->
         <VerticalStackLayout Grid.Row="0" Padding="24,22,24,10" Spacing="2">
             <Label Text="Settings" Style="{StaticResource MaterialHeaderTitle}" />
             <Label Text="Accounts, stability and updates" Style="{StaticResource MaterialHeaderSub}" />
@@ -20,7 +19,6 @@
         <ScrollView Grid.Row="1" Padding="20,4,20,24">
             <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
 
-                <!-- Theme Switcher Card -->
                 <Border Style="{StaticResource MaterialSection}">
                     <Grid ColumnDefinitions="*, Auto">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
@@ -37,14 +35,12 @@
                     </Grid>
                 </Border>
 
-                <!-- Battery Optimization Settings Card -->
                 <Border Style="{StaticResource MaterialSection}">
                     <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
                             <Label Text="Background Stability" Style="{StaticResource MaterialRowTitle}" />
                             <Label Text="Exclude app from battery optimizations to prevent the rotator service from stopping in the background." Style="{StaticResource MaterialRowHint}" />
-                            <!-- Status wording and colour are mapped here rather than handed over as a
-                                 Colour from the ViewModel, so both follow the active theme. -->
+                            <!-- Mapped here, not passed as a Color from the view model, so it follows the active theme. -->
                             <Label Style="{StaticResource MaterialRowHint}" FontAttributes="Bold"
                                    Margin="{StaticResource InstructionMargin}"
                                    Text="Battery: unrestricted ✓"
@@ -62,7 +58,6 @@
                     </Grid>
                 </Border>
 
-                <!-- Application Logs Card -->
                 <Border Style="{StaticResource MaterialSection}">
                     <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
@@ -78,7 +73,6 @@
                     </Grid>
                 </Border>
 
-                <!-- Cloud account actions -->
                 <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}">
                     <Button Grid.Column="0" Text="+ WebDAV Account" Command="{Binding AddWebDavAccountCommand}"
                             Style="{StaticResource PrimaryAction}" FontSize="{StaticResource BodySmallFontSize}" />
@@ -86,8 +80,7 @@
                             Style="{StaticResource SecondaryAction}" FontSize="{StaticResource BodySmallFontSize}" />
                 </Grid>
 
-                <!-- BindableLayout instead of a nested CollectionView: this page already owns the
-                     scroll, and a second scroll container inside it fought the page scroll. -->
+                <!-- BindableLayout, not a nested CollectionView, which fought this page's own scroll. -->
                 <VerticalStackLayout BindableLayout.ItemsSource="{Binding CloudAccounts}">
                     <BindableLayout.ItemTemplate>
                         <DataTemplate x:DataType="models:CloudAccount">
@@ -128,8 +121,7 @@
                     </BindableLayout.ItemTemplate>
                 </VerticalStackLayout>
 
-                <!-- BindableLayout has no EmptyView, so the empty state is a sibling block shown
-                     when the account list is empty. -->
+                <!-- BindableLayout has no EmptyView, so the empty state is a sibling shown by trigger. -->
                 <VerticalStackLayout IsVisible="False" VerticalOptions="Center" HorizontalOptions="Center"
                                      Spacing="{StaticResource TightSpacing}" Margin="{StaticResource EmptyStateMargin}">
                     <VerticalStackLayout.Triggers>
@@ -144,7 +136,6 @@
                            HorizontalOptions="Center" HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
 
-                <!-- Smart Auto-Framing Card -->
                 <Border Style="{StaticResource MaterialSection}" IsVisible="{Binding IsAutoFramingSupported}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Label Text="Smart Auto-Framing" Style="{StaticResource MaterialRowTitle}" />
@@ -172,7 +163,6 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- About & Updates Card -->
                 <Border Style="{StaticResource MaterialSection}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Label Text="About Screen Painter" Style="{StaticResource MaterialRowTitle}" />

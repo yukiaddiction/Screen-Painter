@@ -25,7 +25,6 @@
         <ScrollView Grid.Row="1" Padding="20,4,20,28">
             <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
 
-                <!-- Basic Config -->
                 <Border Style="{StaticResource MaterialSection}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Label Text="General Settings" Style="{StaticResource MaterialRowTitle}" />
@@ -53,7 +52,6 @@
                             </VerticalStackLayout>
                         </Grid>
 
-                        <!-- Trigger Toggles (Timer + Screen Wake can run simultaneously) -->
                         <Grid ColumnDefinitions="*, Auto" Margin="{StaticResource InstructionMargin}">
                             <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
                                 <Label Text="Rotate on Timer" Style="{StaticResource MaterialValue}" FontAttributes="Bold" />
@@ -62,7 +60,6 @@
                             <Switch Grid.Column="1" IsToggled="{Binding IsTimerEnabled}" Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                         </Grid>
 
-                        <!-- Timer Interval Input (Visible ONLY when Timer trigger is enabled) -->
                         <VerticalStackLayout Spacing="{StaticResource MinimalSpacing}" IsVisible="{Binding IsTimerVisible}">
                             <Label Text="Timer Interval (Minutes, min 1)" Style="{StaticResource MaterialFieldLabel}" />
                             <Border Style="{StaticResource MaterialField}">
@@ -97,7 +94,6 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Time Window & Day Schedule -->
                 <Border Style="{StaticResource MaterialSection}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Grid ColumnDefinitions="*, Auto">
@@ -109,11 +105,10 @@
                                     Style="{StaticResource ThemedSwitch}" VerticalOptions="Center" />
                         </Grid>
 
-                        <!-- Schedule Controls (Visible when schedule enabled) -->
                         <VerticalStackLayout Spacing="{StaticResource ItemSpacing}" IsVisible="{Binding CurrentCollection.IsScheduleEnabled}">
                             <Label Text="Active Days (Unchecked = Everyday Fallback)" Style="{StaticResource MaterialFieldLabel}" />
 
-                            <!-- Weekday filter chips: 48dp targets instead of 20dp checkboxes -->
+                            <!-- Chips rather than checkboxes: 48dp touch targets instead of 20dp. -->
                             <FlexLayout BindableLayout.ItemsSource="{Binding Days}"
                                         Direction="Row" JustifyContent="SpaceBetween" AlignItems="Center">
                                 <BindableLayout.ItemTemplate>
@@ -136,7 +131,6 @@
                                 </BindableLayout.ItemTemplate>
                             </FlexLayout>
 
-                            <!-- Time Window -->
                             <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource SectionBottomMargin}">
                                 <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MinimalSpacing}">
                                     <Label Text="Start Time" Style="{StaticResource MaterialFieldLabel}" />
@@ -156,7 +150,6 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Folder Sources (Local + Saved Cloud) -->
                 <Border Style="{StaticResource MaterialSection}">
                     <VerticalStackLayout Spacing="{StaticResource ItemSpacing}">
                         <Label Text="Folder Sources" Style="{StaticResource MaterialRowTitle}" />
@@ -172,7 +165,6 @@
                         <Label Text="Local folders use Android's system folder picker; Screen Painter can only read the folders you select there."
                                Style="{StaticResource MaterialRowHint}" />
 
-                        <!-- Notice if no cloud accounts exist in Settings -->
                         <Border Style="{StaticResource StatusPill}" Padding="{StaticResource ItemSpacing}" Margin="{StaticResource InstructionMargin}">
                             <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                                 <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
@@ -184,14 +176,12 @@
                             </Grid>
                         </Border>
 
-                        <!-- Selection Status Banner -->
                         <Border Style="{StaticResource StatusPill}"
                                 Padding="{StaticResource CardPaddingTight}"
                                 IsVisible="{Binding IsFolderStatusVisible}">
                             <Label Text="{Binding FolderSelectionStatusMessage}" Style="{StaticResource MaterialRowHint}" />
                         </Border>
 
-                        <!-- One-time re-pick notice for folders saved before the folder picker -->
                         <Border Style="{StaticResource StatusPill}"
                                 Padding="{StaticResource CardPaddingTight}"
                                 IsVisible="{Binding IsFolderAccessNoticeVisible}">
@@ -241,7 +231,6 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Smart Auto-Framing (per collection) -->
                 <Border Style="{StaticResource MaterialSection}" IsVisible="{Binding IsAutoFramingSupported}">
                     <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
@@ -253,7 +242,6 @@
                     </Grid>
                 </Border>
 
-                <!-- Prevent Recent Repeats (per collection) -->
                 <Border Style="{StaticResource MaterialSection}">
                     <Grid ColumnDefinitions="*, Auto" ColumnSpacing="{StaticResource ItemSpacing}">
                         <VerticalStackLayout Grid.Column="0" Spacing="{StaticResource MicroSpacing}">
@@ -265,13 +253,11 @@
                     </Grid>
                 </Border>
 
-                <!-- Framing & image adjustments -->
                 <Button Text="Adjust Picture Framing / Ratio" Command="{Binding EditFramingCommand}"
                         Style="{StaticResource SecondaryAction}" />
                 <Button Text="Browse Pictures &amp; Per-Image Framing" Command="{Binding BrowsePicturesCommand}"
                         Style="{StaticResource SecondaryAction}" />
 
-                <!-- Save & re-apply -->
                 <Grid ColumnDefinitions="*, *" ColumnSpacing="{StaticResource ItemSpacing}" Margin="{StaticResource BottomActionMargin}">
                     <Button Grid.Column="0" Text="Re-apply &amp; Refresh" Command="{Binding ReapplyNowCommand}"
                             Clicked="OnCollectionPersistedClicked"

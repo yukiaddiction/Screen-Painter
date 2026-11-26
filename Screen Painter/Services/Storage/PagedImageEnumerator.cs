@@ -59,6 +59,10 @@ public class GalleryManifest
     public bool IsComplete { get; set; }
 }
 
+/// <summary>
+/// Yields a collection's images in batches. WebDAV folders are crawled one directory per step so huge trees
+/// page lazily; the queues round-trip through <see cref="GalleryManifest"/> so a scan can resume later.
+/// </summary>
 public class PagedImageEnumerator
 {
     private readonly WallpaperCollection _collection;
@@ -139,9 +143,7 @@ public class PagedImageEnumerator
             PendingFolderIds = _pendingFolders.Select(f => f.Id).ToList(),
             VisitedDirs = _visitedDirs.ToList(),
             HadFailures = HasListingFailures,
-            // A listing that failed never finished, however empty the queues look. Without
-            // this, folders that failed to list are reported to the user as a completed
-            // scan, and the manifest caches that partial result for its whole TTL.
+            // A failed listing never finished; otherwise the partial scan is cached as complete for the whole TTL.
             IsComplete = !HasMore && !HasListingFailures
         };
     }
@@ -220,7 +222,6 @@ public class PagedImageEnumerator
         }
         catch
         {
-            // Skip folders that fail to list
             HasListingFailures = true;
         }
     }
@@ -237,7 +238,6 @@ public class PagedImageEnumerator
         }
         catch
         {
-            // Timestamp unavailable (e.g. content:// URI)
         }
 
         return null;
@@ -250,9 +250,6 @@ public class PagedImageEnumerator
         if (dir.Depth > AppConstants.MaxWebDavRecursionDepth)
             return;
 
-        // A directory only counts as visited once its listing succeeded. Marking it up front made
-        // one failed PROPFIND permanent: the directory was skipped for the rest of the session
-        // even after the connection recovered.
         if (_visitedDirs.Contains(dir.Url))
             return;
 
@@ -274,8 +271,7 @@ public class PagedImageEnumerator
 
         if (!listing.Success)
         {
-            // Not marked visited, so a later visit to this URL lists it again instead of treating
-            // the failed PROPFIND as a finished, empty directory.
+            // Only successful listings mark a directory visited, so a transient PROPFIND failure can be retried.
             HasListingFailures = true;
             return;
         }

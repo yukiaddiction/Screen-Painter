@@ -6,27 +6,16 @@ using Screen_Painter.Models;
 namespace Screen_Painter.Services.Security;
 
 /// <summary>
-/// Resolves the credentials a cloud folder browser should use, from the parameters that were
-/// carried on the navigation route.
-///
-/// The account record is authoritative: when the route carries an account id the credentials are
-/// taken from that record on every navigation, so editing an account in Settings immediately
-/// changes what the folder picker uses. Older builds put the encrypted credential envelopes
-/// directly on the route, so a route that carries no account id (or an id that no longer exists)
-/// falls back to those values to keep existing links working.
-///
-/// Kept free of MAUI and platform types so the resolution rules are unit-testable off-device.
+/// Resolves a cloud folder browser's credentials from its navigation route. With an account id the
+/// account record wins on every navigation, so Settings edits apply immediately; routes without
+/// one fall back to the legacy encrypted envelopes carried on the route itself.
 /// </summary>
 public static class CloudAccountResolver
 {
     /// <summary>
-    /// Builds the folder source used for listing, using the current account record when the route
-    /// identifies one.
+    /// Returns null with <paramref name="errorMessage"/> set when the caller must show an error
+    /// instead of listing (unknown account id or missing credentials).
     /// </summary>
-    /// <param name="query">The navigation route query, values still percent-encoded.</param>
-    /// <param name="accounts">The accounts currently persisted by the app.</param>
-    /// <param name="statusMessage">Message to show when resolution succeeds.</param>
-    /// <param name="errorMessage">Set when the caller must stop and show an error instead of listing.</param>
     public static FolderSource? Resolve(
         IDictionary<string, object> query,
         IEnumerable<CloudAccount>? accounts,
@@ -51,7 +40,7 @@ public static class CloudAccountResolver
             folder.Type = parsedType;
         }
 
-        // Legacy fallback: the route itself carried the credential envelopes.
+        // Legacy routes carried the credential envelopes directly; an account id overrides them below.
         if (TryGetString(query, "userKey", out var userKey))
         {
             folder.EncryptedUsername = userKey;
@@ -88,7 +77,6 @@ public static class CloudAccountResolver
             return null;
         }
 
-        // The folder name is cosmetic; reuse any name the route supplied before falling back.
         if (string.IsNullOrEmpty(folder.Name))
             folder.Name = string.IsNullOrEmpty(folder.PathOrUrl) ? "Cloud Root" : folder.PathOrUrl;
 
@@ -97,9 +85,8 @@ public static class CloudAccountResolver
     }
 
     /// <summary>
-    /// Account entries are selected by label, so two accounts created with the same name would be
-    /// indistinguishable without the short id — that ambiguity is how a stale record used to win
-    /// the lookup and send outdated credentials to the picker.
+    /// Includes the short id because accounts are picked by label: same-named accounts once let a
+    /// stale record win the lookup and send outdated credentials.
     /// </summary>
     public static string DescribeForSelection(CloudAccount account)
     {
@@ -110,8 +97,8 @@ public static class CloudAccountResolver
     }
 
     /// <summary>
-    /// Applies an edit to an existing account while keeping its identity, so saving replaces the
-    /// record instead of appending a second one with the same name.
+    /// Keeps the account's id so saving replaces the record instead of appending a duplicate.
+    /// An empty secret keeps the existing one.
     /// </summary>
     public static CloudAccount ApplyEdit(
         CloudAccount account,

@@ -14,11 +14,8 @@
     Shell.NavBarHasShadow="False">
 
     <!--
-      Three tabs, three navigation stacks. The tab bar is painted from the dark canvas side of
-      the palette in both themes: it sits directly under the always-dark Browse canvas, so
-      following the light theme there would leave a bright strip under a dark page.
-      Icons are omitted rather than faked with an emoji glyph: Shell tab icons are ImageSources,
-      and a text glyph inside one renders inconsistently across platforms.
+      Tab bar stays dark in both themes because it sits under the always-dark Browse canvas.
+      No icons: Shell tab icons are ImageSources, and text glyphs in them render inconsistently.
     -->
     <TabBar Route="root">
         <ShellContent Title="Browse" Route="browse" ContentTemplate="{DataTemplate views:CollectionsPage}" />

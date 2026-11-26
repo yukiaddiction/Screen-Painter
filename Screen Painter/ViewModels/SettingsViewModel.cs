@@ -68,10 +68,6 @@ public class SettingsViewModel : BaseViewModel
     }
 
     private bool _isAutoFramingEnabledByDefault;
-    /// <summary>
-    /// Default smart auto-framing state applied to newly created collections. Each collection
-    /// carries its own switch, so this is a template rather than a global override.
-    /// </summary>
     public bool IsAutoFramingEnabledByDefault
     {
         get => _isAutoFramingEnabledByDefault;
@@ -82,10 +78,6 @@ public class SettingsViewModel : BaseViewModel
         }
     }
 
-    /// <summary>
-    /// Auto-framing needs on-device face detection, which only the Android target ships. Hiding the
-    /// switch elsewhere avoids offering a setting that cannot do anything.
-    /// </summary>
     public bool IsAutoFramingSupported => AppConstants.IsAutoFramingSupported;
 
     private string _autoFramingCacheSummary = string.Empty;
@@ -250,8 +242,8 @@ public class SettingsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// Splits credentials out of a URL: <c>https://user:pass@host/dav</c> would otherwise be stored
-    /// in the collection JSON exactly as typed.
+    /// Splits credentials out of a URL like <c>https://user:pass@host/dav</c> so they are never
+    /// stored in clear text in the collection JSON.
     /// </summary>
     private static string StripUrlCredentials(string url, out string? userName, out string? password)
     {
@@ -270,6 +262,10 @@ public class SettingsViewModel : BaseViewModel
         return builder.Uri.ToString();
     }
 
+    /// <summary>
+    /// A cancelled prompt aborts, but a confirmed empty username/password is kept: some WebDAV
+    /// servers accept blank credentials. Credentials typed into the URL fill any prompt left empty.
+    /// </summary>
     private async Task AddWebDavAccountAsync()
     {
         string? name = await ShellHelper.DisplayPromptAsync("Permanent WebDAV Account", "Enter Account Name (e.g. My Nextcloud):");
@@ -278,8 +274,6 @@ public class SettingsViewModel : BaseViewModel
         string? url = await ShellHelper.DisplayPromptAsync("WebDAV Server URL", "Enter Server URL (e.g. https://dav.example.com/photos):");
         if (string.IsNullOrEmpty(url)) return;
 
-        // Credentials pasted into the URL would be saved in collections.json in clear text; they
-        // are moved into the encrypted credential fields below instead.
         url = StripUrlCredentials(url, out var urlUser, out var urlPassword);
 
         string? username = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Username:");
@@ -288,14 +282,11 @@ public class SettingsViewModel : BaseViewModel
         string? password = await ShellHelper.DisplayPromptAsync("WebDAV Auth", "Enter Password:", keyboard: Keyboard.Password);
         if (password == null) return;
 
-        // A URL that carried its own credentials supplies them when the prompts were left empty.
         if (string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(urlUser))
             username = urlUser;
         if (string.IsNullOrEmpty(password) && !string.IsNullOrEmpty(urlPassword))
             password = urlPassword;
 
-        // Empty strings are legitimate for some WebDAV servers, but only when the user actually
-        // confirmed an empty field - cancelling the prompt used to save blank credentials.
         var encryptedUsername = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), username);
         var encryptedPassword = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), password);
 
@@ -314,7 +305,6 @@ public class SettingsViewModel : BaseViewModel
             EncryptedPasswordOrToken = encryptedPassword
         };
 
-        // Test connection immediately upon creating
         var testResult = await _webDavTester.TestWebDavConnectionAsync(url, username ?? string.Empty, password ?? string.Empty);
         if (!testResult.Success)
         {
@@ -337,11 +327,8 @@ public class SettingsViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// Updates an existing account in place. Adding a second account with the same name used to
-    /// be the only way to fix credentials: it left two indistinguishable records behind and the
-    /// folder picker could keep resolving the stale one. Reusing the Id makes the save below an
-    /// in-place replace, so every collection that points at this account picks up the new
-    /// credentials.
+    /// Replaces the account in place under the same Id, so collections using it pick up the new
+    /// credentials instead of resolving a stale duplicate.
     /// </summary>
     private async Task EditAccountAsync(CloudAccount? account)
     {
@@ -359,12 +346,11 @@ public class SettingsViewModel : BaseViewModel
             $"Enter new {credentialLabel} Leave empty to keep the current one.",
             keyboard: Keyboard.Password);
 
-        // Null means "keep the envelope already stored on the account".
+        // null keeps the credential already stored on the account.
         string? encryptedPasswordOrToken = null;
 
         if (!string.IsNullOrEmpty(credential))
         {
-            // Same envelope format for a password and for an OAuth token, so one write covers both.
             encryptedPasswordOrToken = await _secureStorage.EncryptAndSaveAsync(Guid.NewGuid().ToString(), credential);
 
             if (string.IsNullOrEmpty(encryptedPasswordOrToken))
@@ -424,8 +410,8 @@ public class SettingsViewModel : BaseViewModel
         if (account == null) return;
         await _cloudAccountService.DeleteAccountAsync(account.Id);
 
-        // Clean up any legacy platform-SecureStorage entries (no-op for the new
-        // ciphertext-envelope format, which lives in the account JSON itself).
+        // Clears legacy platform SecureStorage entries; a no-op for the newer envelope format, which
+        // lives in the account JSON itself.
         await _secureStorage.RemoveAsync(account.EncryptedUsername);
         await _secureStorage.RemoveAsync(account.EncryptedPasswordOrToken);
 
@@ -433,10 +419,6 @@ public class SettingsViewModel : BaseViewModel
         _logger.LogInformation("Cloud account deleted — name: {Name}, type: {Type}", account.Name, account.Type);
     }
 
-    /// <summary>
-    /// Reads the battery-optimisation state through <see cref="IPermissionService"/> instead of
-    /// touching PowerManager here, so the view model stays free of Android APIs.
-    /// </summary>
     public async Task CheckBatteryStatusAsync()
     {
         try
@@ -450,10 +432,6 @@ public class SettingsViewModel : BaseViewModel
         }
     }
 
-    /// <summary>
-    /// Asking for the exemption, waiting for the system screen to close and reading the resulting
-    /// state are the service's job; this method only turns the outcome into the copy shown here.
-    /// </summary>
     private async Task RequestBatteryExemptionAsync()
     {
         var result = await _permissions.RequestBatteryOptimizationExemptionAsync();
@@ -479,8 +457,6 @@ public class SettingsViewModel : BaseViewModel
                 break;
 
             default:
-                // Granted or still optimised: the user is back from the settings screen, so the
-                // label just reflects the state that was read on resume.
                 await CheckBatteryStatusAsync();
                 break;
         }

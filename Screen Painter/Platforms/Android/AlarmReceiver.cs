@@ -11,6 +11,11 @@ using Screen_Painter.Services.Scheduling;
 
 namespace Screen_Painter.Platforms.Android;
 
+/// <summary>
+/// Watchdog alarm that restarts the foreground service if it died. Failed starts back off and give up
+/// after <see cref="MaxConsecutiveStartFailures"/>, so a device that forbids background starts isn't
+/// woken forever just to fail.
+/// </summary>
 [BroadcastReceiver(Enabled = true, Exported = false)]
 public class AlarmReceiver : BroadcastReceiver
 {
@@ -18,25 +23,20 @@ public class AlarmReceiver : BroadcastReceiver
     private const long RetryAlarmIntervalMs = 5 * 60 * 1000;
     private const long MaxRetryAlarmIntervalMs = 60 * 60 * 1000;
 
-    /// <summary>
-    /// How many consecutive start failures the watchdog tolerates before it stops. Without a
-    /// limit the 5-minute retry ran forever: on a device where a background foreground-service
-    /// start is simply not allowed the app re-armed its own alarm every five minutes for as long
-    /// as the collection stayed enabled, waking the device to fail.
-    /// </summary>
     public const int MaxConsecutiveStartFailures = 5;
 
     private const string FailureCountKey = "AlarmReceiver.ConsecutiveStartFailures";
     private const string WatchdogChannelId = "screen_painter_watchdog";
     private const int WatchdogNotificationId = 4711;
 
+    /// <summary>
+    /// Runs off the main thread via GoAsync: the collection read does synchronous file I/O that could
+    /// trip the receiver's ANR limit on slow storage.
+    /// </summary>
     public override void OnReceive(Context? context, Intent? intent)
     {
         if (context == null) return;
 
-        // Run the collection check + service start off the main thread; the
-        // synchronous file I/O in GetAllCollectionsAsync could otherwise trip the
-        // BroadcastReceiver's ANR limit on slow storage.
         var pendingResult = GoAsync();
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
@@ -63,8 +63,6 @@ public class AlarmReceiver : BroadcastReceiver
                     return;
                 }
 
-                // Back off rather than hammering a restriction that will not lift within five
-                // minutes; the delay doubles per failure, up to an hour.
                 long delay = RetryDelayFor(failures);
                 AndroidLog.For<AlarmReceiver>().LogInformation(
                     "Background watchdog will retry in {Minutes} min (failure {Failure} of {Max})",
@@ -84,14 +82,12 @@ public class AlarmReceiver : BroadcastReceiver
 
     private static long RetryDelayFor(int failures)
     {
+        // Exponential back-off: 5 min * 2^(failures-1), shift clamped to 0..8 to avoid overflow, capped at 1 hour.
         int shift = Math.Min(Math.Max(failures - 1, 0), 8);
         return Math.Min(RetryAlarmIntervalMs * (1L << shift), MaxRetryAlarmIntervalMs);
     }
 
-    /// <summary>
-    /// Starts the foreground service, treating a background-start refusal as an ordinary "not
-    /// now" instead of an unexplained crash in the log.
-    /// </summary>
+    /// <summary>Logs a background-start refusal as an expected "not now" rather than an error.</summary>
     private static bool TryStartForegroundService(Context context)
     {
         try
@@ -135,7 +131,6 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            // Best effort: an unreadable preference only means the counter restarts at zero.
             AndroidLog.For<AlarmReceiver>().LogDebug(ex, "Could not read the watchdog failure counter");
             return 0;
         }
@@ -150,7 +145,6 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            // Storage unavailable: the in-memory count for this run still bounds the loop.
             AndroidLog.For<AlarmReceiver>().LogDebug(ex, "Could not persist the watchdog failure counter");
         }
 
@@ -170,10 +164,7 @@ public class AlarmReceiver : BroadcastReceiver
         }
     }
 
-    /// <summary>
-    /// Tells the user the watchdog gave up, because only they can lift the restriction (by opening
-    /// the app). Deferred silently when notifications are not permitted.
-    /// </summary>
+    /// <summary>Only the user can lift the restriction (by opening the app), so they must be told the watchdog gave up.</summary>
     private static void NotifyWatchdogPaused(Context context)
     {
         try
@@ -215,19 +206,19 @@ public class AlarmReceiver : BroadcastReceiver
         }
     }
 
+    /// <summary>Fails safe: if collections can't be checked, assume one is enabled so the watchdog keeps running.</summary>
     private static async System.Threading.Tasks.Task<bool> CheckForEnabledCollectionsAsync()
     {
         try
         {
             var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
-            if (scheduler == null) return true; // fail-safe: can't check, assume yes
+            if (scheduler == null) return true;
 
             var collections = await scheduler.GetAllCollectionsAsync();
             return collections.Any(c => c.IsEnabled);
         }
         catch (Exception ex)
         {
-            // Fail-safe: error checking, assume yes — but leave a trace of why.
             AndroidLog.For<AlarmReceiver>().LogWarning(ex, "Could not check for enabled collections — assuming enabled");
             return true;
         }
@@ -251,14 +242,13 @@ public class AlarmReceiver : BroadcastReceiver
 
             if (canExact && OperatingSystem.IsAndroidVersionAtLeast(23))
             {
-                // Exact + allow-while-idle grants a temporary exemption to start a
+                // Exact + allow-while-idle is what grants the temporary exemption to start a
                 // foreground service from the background on Android 12+.
                 alarmManager.SetExactAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerTime, pending);
             }
             else
             {
-                // Exact alarms not permitted by the user — fall back to a Doze-tolerant
-                // inexact alarm so the watchdog still fires (best effort).
+                // Exact alarms denied: an inexact Doze-tolerant alarm is the best effort left.
                 if (OperatingSystem.IsAndroidVersionAtLeast(23))
                     alarmManager.SetAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerTime, pending);
                 else
@@ -283,10 +273,7 @@ public class AlarmReceiver : BroadcastReceiver
         }
     }
 
-    /// <summary>
-    /// The watchdog alarm's PendingIntent. Schedule and Cancel must agree on the request code,
-    /// intent and mutability flags or Cancel targets a different PendingIntent than Schedule armed.
-    /// </summary>
+    /// <summary>Shared by Schedule and Cancel: any mismatch in request code, intent or flags would make Cancel miss the armed alarm.</summary>
     private static PendingIntent? BuildAlarmIntent(Context context)
     {
         var intent = new Intent(context, typeof(AlarmReceiver));

@@ -6,9 +6,8 @@ using Screen_Painter.Models;
 namespace Screen_Painter.Services.Scheduling;
 
 /// <summary>
-/// Platform-agnostic gate that guarantees a single logical rotation per collection within a cooldown
-/// window, even when timer and screen-wake triggers fire together. Timestamps are UTC and time is
-/// injected, so the logic is deterministic and unit-testable.
+/// Guarantees one rotation per collection per cooldown even when timer and screen-wake triggers fire
+/// together. Time is injected (UTC) so it is unit-testable.
 /// </summary>
 public class RotationGate
 {
@@ -23,9 +22,8 @@ public class RotationGate
     public int Count => _lastRotated.Count;
 
     /// <summary>
-    /// Last rotation for a collection, from memory or from the store. Reading through the store on
-    /// a miss is what makes a restarted service resume the previous cadence instead of rotating
-    /// immediately because its dictionary was empty.
+    /// Falls back to the store on a miss, so a restarted service resumes its cadence instead of
+    /// rotating immediately because memory is empty.
     /// </summary>
     private bool TryGetLastRotatedCore(string collectionId, out DateTime last)
     {
@@ -44,12 +42,11 @@ public class RotationGate
     }
 
     /// <summary>
-    /// Atomically claims a rotation window for the given collection. Returns true only if the caller
-    /// wins the claim; simultaneous timer and screen-wake events cannot both rotate it.
+    /// Atomically claims the rotation; true only for the winner. The claim lives in memory only
+    /// until <see cref="CommitRotation"/> or <see cref="ReleaseClaim"/>.
     /// </summary>
     public bool TryBeginRotation(string collectionId, double cooldownSeconds, DateTime nowUtc)
     {
-        // Seed from the store first, so the cooldown survives a restart.
         TryGetLastRotatedCore(collectionId, out _);
 
         while (true)
@@ -66,34 +63,24 @@ public class RotationGate
             {
                 return true;
             }
-            // Lost the race against another thread — retry with a fresh snapshot.
+            // Lost a race with another thread; retry with a fresh snapshot.
         }
     }
 
-    /// <summary>
-    /// Records a claim that actually resulted in an applied wallpaper. Only this is persisted:
-    /// a claim that failed to apply must not survive a restart as "recently rotated".
-    /// </summary>
+    /// <summary>Only applied rotations are persisted, so a failed claim can't survive a restart as "recently rotated".</summary>
     public void CommitRotation(string collectionId, DateTime nowUtc)
     {
         _lastRotated[collectionId] = nowUtc;
         _store?.Set(collectionId, nowUtc);
     }
 
-    /// <summary>
-    /// Drops a claim whose apply failed, so the next trigger may try again once the cooldown
-    /// allows instead of waiting for a window that never produced a wallpaper.
-    /// </summary>
+    /// <summary>Drops a failed claim so the next trigger can retry instead of waiting out a window that produced no wallpaper.</summary>
     public void ReleaseClaim(string collectionId)
     {
         _lastRotated.TryRemove(collectionId, out _);
         _store?.Remove(collectionId);
     }
 
-    /// <summary>
-    /// Returns true when the collection's timer interval has elapsed since the last rotation
-    /// (or it has never rotated).
-    /// </summary>
     public bool ShouldRotateTimerCollection(WallpaperCollection collection, DateTime nowUtc)
     {
         DateTime? last = TryGetLastRotatedCore(collection.Id, out var lastTime) ? lastTime : null;
@@ -103,10 +90,7 @@ public class RotationGate
     public bool TryGetLastRotated(string collectionId, out DateTime lastRotated)
         => _lastRotated.TryGetValue(collectionId, out lastRotated);
 
-    /// <summary>
-    /// Removes gate entries for collections that no longer exist (deleted), keeping
-    /// the internal dictionary bounded over the lifetime of a 24/7 service.
-    /// </summary>
+    /// <summary>Drops deleted collections so the gate stays bounded in a 24/7 service.</summary>
     public void PruneToValidIds(IEnumerable<string> validIds)
     {
         var valid = new HashSet<string>(validIds, StringComparer.OrdinalIgnoreCase);

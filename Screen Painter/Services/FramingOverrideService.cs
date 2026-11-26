@@ -35,6 +35,10 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
         _autoFraming = autoFraming;
     }
 
+    /// <summary>
+    /// Cached read of the overrides file. A version counter bumped by every write guards publication,
+    /// so a slow read that raced a save can't put a stale list back in the cache.
+    /// </summary>
     private async Task<List<ImageFramingOverride>> GetAllAsync()
     {
         lock (_cacheStateLock)
@@ -57,9 +61,7 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
             var loaded = await ReadAsync<ImageFramingOverride>().ConfigureAwait(false);
 
-            // Published only when no write invalidated the file while the read was in flight. The old
-            // code cached whatever the read returned even if a save had replaced the file meanwhile,
-            // so one slow read could put a stale list back permanently.
+            // Publish only if no write invalidated the cache while the read was in flight.
             lock (_cacheStateLock)
             {
                 if (version == _cacheVersion)
@@ -171,9 +173,7 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
     public async Task<ImageFramingConfig> ResolveFramingAsync(WallpaperCollection collection, string? imagePath, string? detectionKey = null)
     {
-        // The apply path can be reached without a collection (for example from a receiver wake-up).
-        // Framing is optional there, but dereferencing it used to be a NullReferenceException that
-        // aborted the whole apply.
+        // Reachable without a collection (e.g. a receiver wake-up); framing is optional there.
         if (collection == null)
             return new ImageFramingConfig();
 
@@ -181,8 +181,7 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
 
         if (!string.IsNullOrEmpty(imagePath))
         {
-            // The cache root makes ForPath trust the key embedded in a cloud cache file name; a local
-            // file whose name merely looks like a hash is hashed normally instead.
+            // The cache root lets ForPath trust a cloud cache file's embedded key, but not a lookalike local name.
             var key = Imaging.ImageKey.ForPath(imagePath, FileSystem.CacheDirectory);
             var overrideConfig = await GetOverrideAsync(collection.Id, key).ConfigureAwait(false);
             if (overrideConfig != null)

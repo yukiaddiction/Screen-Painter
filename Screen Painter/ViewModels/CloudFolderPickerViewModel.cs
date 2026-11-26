@@ -49,10 +49,6 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 
     public ICommand SelectFolderCommand { get; }
 
-    /// <summary>
-    /// Backs the listing's pull-to-refresh. Without a command the spinner had nothing to run and
-    /// nothing to clear it, so a single pull left it spinning over the folder list forever.
-    /// </summary>
     public ICommand RefreshCommand { get; }
     public ICommand OpenSubfolderCommand { get; }
     public ICommand NavigateUpCommand { get; }
@@ -79,7 +75,6 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
 
     public void ApplyQueryAttributes(IDictionary<string, object> query)
     {
-        // Trigger the folder scan ONLY after the credentials have been resolved.
         _ = MainThread.InvokeOnMainThreadAsync(async () =>
         {
             try
@@ -94,8 +89,8 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Resolves the credentials to use, preferring the current cloud account record over the
-    /// snapshot that was captured when the route was built, then lists the folder.
+    /// Prefers the stored account's current credentials over the snapshot captured when the route
+    /// was built, then lists the folder.
     /// </summary>
     private async Task PrepareAndLoadFoldersAsync(IDictionary<string, object> query)
     {
@@ -144,7 +139,6 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         });
     }
 
-    /// <summary>Reloads the current directory for the pull-to-refresh gesture.</summary>
     private async Task RefreshAsync()
     {
         IsRefreshing = true;
@@ -188,7 +182,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
                 }
                 else
                 {
-                    // Run quick diagnostic to inform user why 0 folders were returned
+                    // Empty may mean an auth or path error rather than a leaf folder; probe to tell which.
                     var (user, pass) = await _secureStorage.DecryptCredentialsAsync(_pendingFolderSource);
                     var diag = await _webDavTester.TestWebDavConnectionAsync(path, user, pass);
 
@@ -224,13 +218,13 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         try
         {
             var uri = new Uri(CurrentUrl);
+            // Parent URL: scheme + authority followed by every path segment except the last.
             var parent = uri.GetLeftPart(UriPartial.Authority) + string.Join("/", uri.Segments.Take(uri.Segments.Length - 1));
             CurrentUrl = parent;
             await LoadFoldersAsync(parent);
         }
         catch
         {
-            // Fallback to root if parent resolution fails
             CurrentUrl = _pendingFolderSource.PathOrUrl;
             await LoadFoldersAsync(CurrentUrl);
         }
@@ -255,8 +249,7 @@ public class CloudFolderPickerViewModel : BaseViewModel, IQueryAttributable
         };
 
         System.Diagnostics.Debug.WriteLine($"[CloudFolderPicker] Folder selected: {finalSource.Name} — path: {CurrentUrl}");
-        // Awaited through the guarded helper: the command can be tapped twice before the pop
-        // completes, and the second tap used to start a second navigation.
+        // The guarded helper stops a double tap from starting a second navigation.
         await ShellHelper.GoToAsync("..", parameters);
     }
 }

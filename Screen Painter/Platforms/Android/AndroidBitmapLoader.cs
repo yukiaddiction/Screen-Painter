@@ -8,22 +8,12 @@ using Screen_Painter.Services.Imaging;
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// The shared Android bitmap pipeline: open a file or <c>content://</c> stream, read the bounds and
-/// EXIF orientation, then decode with a caller-chosen sample size.
-///
-/// <para>
-/// The two callers choose their sample size differently on purpose — the wallpaper decoder must
-/// keep both screen dimensions covered, while face detection only caps the long edge — so that
-/// decision stays with the caller. What is shared is the stream handling and the EXIF pass, which
-/// were copied byte-for-byte into both classes.
-/// </para>
+/// Shared file/content:// stream handling and EXIF pass for bitmap decoding. Sample size stays with the
+/// caller on purpose: the wallpaper must cover both screen dimensions, face detection only caps the long edge.
 /// </summary>
 internal static class AndroidBitmapLoader
 {
-    /// <summary>
-    /// Opens a picture stream. Exceptions are reported through <paramref name="error"/> rather than
-    /// logged here, because each caller has its own existing debug message.
-    /// </summary>
+    /// <summary>Reports failures through <paramref name="error"/> instead of logging, so each caller keeps its own message.</summary>
     public static Stream? OpenStream(Context context, string imagePath, out Exception? error)
     {
         error = null;
@@ -52,9 +42,8 @@ internal static class AndroidBitmapLoader
     }
 
     /// <summary>
-    /// Bounds-only decode plus the EXIF orientation. <c>Opened</c> says whether the source could be
-    /// opened at all, which the wallpaper decoder needs to keep its old "no stream, no attempt"
-    /// path even when the header reports a zero size.
+    /// Bounds-only decode with the size already rotated by EXIF. <c>Opened</c> distinguishes "no stream"
+    /// from a zero-size header, which the wallpaper decoder treats differently.
     /// </summary>
     public static (int Width, int Height, int Orientation, bool Opened) ReadOrientedSize(
         Context context,
@@ -86,11 +75,7 @@ internal static class AndroidBitmapLoader
         return (orientedWidth, orientedHeight, orientation, true);
     }
 
-    /// <summary>
-    /// Decodes with <paramref name="sampleSize"/> and applies EXIF orientation. When the orientation
-    /// is already known it is passed in; otherwise the header is read after decoding, which is the
-    /// order the face detector has always used.
-    /// </summary>
+    /// <summary>Applies EXIF orientation; pass <paramref name="knownOrientation"/> to skip re-reading the header.</summary>
     public static Bitmap? DecodeSampled(
         Context context,
         string imagePath,

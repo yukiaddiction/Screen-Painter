@@ -10,14 +10,8 @@ using System.Linq;
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// Starts the rotation watchdog after a reboot or an app update.
-///
-/// <para>
-/// The receiver has to stay exported for the system to reach it, which means any app can also send
-/// these intents to it. Only the documented system broadcasts are acted on: the vendor
-/// <c>QUICKBOOT_POWERON</c> action that used to be accepted here can be sent by anybody, so it is no
-/// longer handled, and anything else is logged and ignored.
-/// </para>
+/// Restarts rotation after reboot or app update. It must be exported, so any app can send to it; only
+/// documented system actions are honoured (vendor QUICKBOOT_POWERON was dropped as spoofable).
 /// </summary>
 [BroadcastReceiver(Enabled = true, Exported = true, DirectBootAware = true)]
 [IntentFilter(new[]
@@ -57,11 +51,8 @@ public class BootReceiver : BroadcastReceiver
                 {
                     try
                     {
-                        // Before the first unlock, credential-encrypted app storage
-                        // is NOT accessible on DirectBootAware receivers. A read
-                        // failure returns an empty list; in that case arm the
-                        // watchdog alarm so the service starts after unlock instead
-                        // of dying silently.
+                        // Before first unlock, credential-encrypted storage is unreadable here, so
+                        // fall through to arming the watchdog alarm instead of giving up silently.
                         var collections = await scheduler.GetAllCollectionsAsync();
                         startService = collections.Any(c => c.IsEnabled);
                         if (!startService)
@@ -89,8 +80,7 @@ public class BootReceiver : BroadcastReceiver
                 }
                 else
                 {
-                    // Either nothing is enabled yet or we cannot read storage yet.
-                    // Arm the watchdog alarm so the chain survives pre-unlock boots.
+                    // Keeps the watchdog chain alive across pre-unlock boots.
                     AlarmReceiver.Schedule(context);
                 }
             }

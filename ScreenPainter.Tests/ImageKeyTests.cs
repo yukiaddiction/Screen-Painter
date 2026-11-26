@@ -51,7 +51,7 @@ public class ImageKeyTests
     [Fact]
     public void ForPath_KeyNamedFileOutsideTheCacheRoot_IsHashedAsAPath()
     {
-        // A user's own photo that happens to be named with 64 hex characters is just a photo.
+        // Only files inside the cache root are named by key; elsewhere a 64-hex name is just a photo.
         var sourceKey = ImageKey.Compute("https://example.com/photos/cat.jpg");
         var cacheRoot = Path.Combine(Path.GetTempPath(), "sp-cache-root");
         var userPhoto = Path.Combine(Path.GetTempPath(), "Pictures", $"{sourceKey}.jpg");
@@ -73,9 +73,8 @@ public class ImageKeyTests
     [Fact]
     public void ForPath_ContentUri_ReturnsHashOfTheWholeUri()
     {
-        // SAF pictures arrive as content URIs, which have no meaningful filesystem name. The URI is
-        // the identity, and it must not be mistaken for a cloud cache key just because a document id
-        // happens to end in a 64-hex-looking segment.
+        // A SAF content URI has no meaningful file name; the whole URI is the identity, even if its
+        // last segment happens to look like a cache key.
         const string contentUri =
             "content://com.android.externalstorage.documents/tree/primary%3APictures/document/primary%3APictures%2Fcat.jpg";
 

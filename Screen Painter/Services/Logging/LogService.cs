@@ -24,13 +24,8 @@ public class LogService
     }
 
     /// <summary>
-    /// The lines nearest the end of the log, oldest first, for the paged viewer.
-    ///
-    /// <para>
-    /// Files are streamed oldest-first through a ring buffer sized to the requested window, so the
-    /// viewer never materialises the whole log to show its last page. <paramref name="skipFromEnd"/>
-    /// pages backwards: the returned block ends that many lines before the newest one.
-    /// </para>
+    /// A page of lines near the end of the log, oldest first, streamed through a ring buffer so the
+    /// whole log is never loaded. <paramref name="skipFromEnd"/> pages backwards from the newest line.
     /// </summary>
     public Task<List<string>> ReadTailLinesAsync(int take, int skipFromEnd = 0, CancellationToken ct = default)
     {
@@ -62,6 +57,7 @@ public class LogService
             if (ring.Count == 0)
                 return result;
 
+            // Window [end - take, end) where end sits skipFromEnd lines before the newest line.
             var tail = ring.ToArray();
             int end = Math.Max(0, tail.Length - Math.Max(0, skipFromEnd));
             int start = Math.Max(0, end - take);
@@ -73,9 +69,8 @@ public class LogService
     }
 
     /// <summary>
-    /// Reads a log file while the logger may still be appending to it. <c>File.ReadAllText</c> opens
-    /// with a share mode that fails when an append is in flight; this shares read/write/delete so a
-    /// refresh never fails just because one line was being written at that moment.
+    /// Shares read/write/delete because the logger keeps the file open for appending; a default
+    /// <c>File.ReadAllText</c> share mode would fail while it does.
     /// </summary>
     private static IEnumerable<string> ReadLinesShared(string path)
     {
@@ -144,9 +139,7 @@ public class LogService
     {
         var files = Directory.GetFiles(logDir, "app*.log");
 
-        // Oldest first: app.3.log, app.2.log, app.1.log, app.log. The rotation moves app.log to
-        // app.1.log, so ascending suffix order put the newest lines first and made the tail the
-        // oldest content on disk.
+        // Oldest first: app.3.log, app.2.log, app.1.log, app.log.
         LogFileOrder.SortOldestFirst(files);
         return files;
     }

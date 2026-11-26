@@ -6,10 +6,7 @@ using Screen_Painter.Models;
 
 namespace ScreenPainter.Tests;
 
-/// <summary>
-/// Architecture invariants enforced by reflection over the pure domain + logic layers that
-/// are compile-linked into this test assembly. These guard persistence compatibility.
-/// </summary>
+/// <summary>Reflection checks on the compile-linked domain types that keep collections.json backward compatible.</summary>
 public class ArchitectureTests
 {
     private static readonly Assembly DomainAssembly = typeof(WallpaperCollection).Assembly;
@@ -17,8 +14,7 @@ public class ArchitectureTests
     [Fact]
     public void TriggerType_HasExactExpectedMembers()
     {
-        // Enum values are persisted as integers in collections.json — reordering or removing
-        // members would silently corrupt saved data.
+        // Persisted as integers, so reordering or removing members silently corrupts saved data.
         Assert.Equal(new[] { "Timer", "ScreenAwake", "OnVisible" }, Enum.GetNames(typeof(TriggerType)));
         Assert.Equal(0, (int)TriggerType.Timer);
         Assert.Equal(1, (int)TriggerType.ScreenAwake);
@@ -58,8 +54,7 @@ public class ArchitectureTests
     [Fact]
     public void WallpaperCollection_PersistedProperties_HaveJsonPropertyName()
     {
-        // Any public read/write property that is NOT [JsonIgnore] is persisted and must carry
-        // an explicit [JsonPropertyName] so the on-disk contract is stable.
+        // An explicit name keeps the on-disk contract stable across C# renames.
         var persisted = typeof(WallpaperCollection)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanRead && p.CanWrite)
@@ -103,8 +98,6 @@ public class ArchitectureTests
     [Fact]
     public void WallpaperCollection_AutoFramingIsPersistedWithAStableJsonName()
     {
-        // Auto-framing is opt-in per collection, so the flag is part of collections.json. Dropping
-        // the attribute would silently change the on-disk contract.
         var prop = typeof(WallpaperCollection).GetProperty(nameof(WallpaperCollection.AutoFramingEnabled));
 
         Assert.NotNull(prop);
@@ -114,15 +107,14 @@ public class ArchitectureTests
         Assert.NotNull(jsonName);
         Assert.Equal("autoFramingEnabled", jsonName!.Name);
 
-        // Existing collections.json files predate the field, so it must default to off.
+        // Older collections.json files predate the field, so it must default to off.
         Assert.False((bool)prop.GetValue(new WallpaperCollection())!);
     }
 
     [Fact]
     public void FaceDetectorModelVersion_IsPartOfTheCacheKey()
     {
-        // Cached detections are only valid for the model that produced them; if this ever stops
-        // holding, a model swap would silently reuse stale face boxes.
+        // Otherwise a model swap would silently reuse the previous model's face boxes.
         var version = Screen_Painter.Services.Imaging.FaceDetectorModel.Version;
         var v1 = Screen_Painter.Services.Imaging.FaceDetectionCache.BuildKey("img", 100, 200, version);
         var v2 = Screen_Painter.Services.Imaging.FaceDetectionCache.BuildKey("img", 100, 200, version + "-next");

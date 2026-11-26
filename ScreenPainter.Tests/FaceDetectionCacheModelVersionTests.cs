@@ -8,9 +8,8 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The model version is part of a cached detection's identity. The defect: the arbitrary-size
-/// lookup matched on the key prefix alone, so a bumped model kept reusing the previous model's face
-/// boxes instead of re-detecting.
+/// The model version is part of a cached detection's identity. Guards against the arbitrary-size lookup
+/// matching on key prefix alone, which let a bumped model reuse the previous model's face boxes.
 /// </summary>
 public class FaceDetectionCacheModelVersionTests
 {

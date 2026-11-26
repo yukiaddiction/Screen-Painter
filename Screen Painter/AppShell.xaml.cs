@@ -18,13 +18,14 @@ public partial class AppShell : Shell
 
     private bool _backNavigationInProgress;
 
+    /// <summary>Pops one page instead of exiting, ignoring repeat presses while that pop is in flight.</summary>
     protected override bool OnBackButtonPressed()
     {
         var stack = Navigation?.NavigationStack;
         if (stack != null && stack.Count > 1)
         {
             if (_backNavigationInProgress)
-                return true; // Swallow rapid repeat presses while navigating
+                return true;
 
             _backNavigationInProgress = true;
             Dispatcher.Dispatch(async () =>
@@ -42,9 +43,9 @@ public partial class AppShell : Shell
                     _backNavigationInProgress = false;
                 }
             });
-            return true; // Handled — go to previous page instead of quitting
+            return true;
         }
 
-        return base.OnBackButtonPressed(); // Root page — default behavior (exit)
+        return base.OnBackButtonPressed();
     }
 }

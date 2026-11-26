@@ -3,9 +3,8 @@ using Screen_Painter.Services.Storage;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The one rule in the WebDAV provider that must never be wrong: which URLs may receive the
-/// account's Basic credentials. A listing is attacker-influenced in the sense that it comes from
-/// a server, so an absolute href pointing somewhere else must never become a request.
+/// Which URLs may receive the WebDAV account's Basic credentials. Listings come from a server, so an
+/// absolute href pointing at another host must never become a request.
 /// </summary>
 public class WebDavHrefPolicyTests
 {
@@ -58,7 +57,7 @@ public class WebDavHrefPolicyTests
     [Fact]
     public void AbsoluteHrefOnAForeignHost_IsIgnored()
     {
-        // The regression: this href used to be fetched with the account's credentials attached.
+        // Regression: an href like this used to be fetched with the account's credentials attached.
         Assert.Null(WebDavHrefPolicy.Resolve(Origin, AccountUrl, "http://attacker.example/collect.jpg"));
         Assert.Null(WebDavHrefPolicy.Resolve(Origin, AccountUrl, "https://attacker.example/collect.jpg"));
     }
@@ -100,7 +99,7 @@ public class WebDavHrefPolicyTests
     [Fact]
     public void PlainHttpLoopbackAccount_StaysUsable()
     {
-        // A local test server has no TLS to offer; requiring https here would make it unusable.
+        // A local test server has no TLS, so requiring https would make it unusable.
         var origin = WebDavHrefPolicy.GetOrigin("http://localhost:8080/dav/");
 
         Assert.NotNull(origin);

@@ -8,11 +8,9 @@
              BackgroundColor="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}">
 
     <Grid RowDefinitions="Auto, *, Auto" Padding="0" RowSpacing="0">
-        <!-- App Header & Breadcrumbs Bar -->
         <VerticalStackLayout Grid.Row="0" Spacing="0" 
                              BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}">
             
-            <!-- Breadcrumbs / Current Folder Path -->
             <Grid ColumnDefinitions="Auto, *" Padding="{StaticResource BannerPadding}" ColumnSpacing="{StaticResource ItemSpacing}">
                 <Button Grid.Column="0" Text="←" Command="{Binding NavigateUpCommand}" 
                         SemanticProperties.Description="Go up one folder"
@@ -28,7 +26,6 @@
                 </VerticalStackLayout>
             </Grid>
             
-            <!-- Connection Status Banner -->
             <Grid ColumnDefinitions="*, Auto" Padding="{StaticResource BannerPaddingSm}" ColumnSpacing="{StaticResource CompactSpacing}"
                   BackgroundColor="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}">
                 <Label Grid.Column="0" Text="{Binding StatusMessage}" Style="{StaticResource SmallCaptionLabel}" VerticalOptions="Center" LineBreakMode="NoWrap" />
@@ -37,7 +34,6 @@
             </Grid>
         </VerticalStackLayout>
 
-        <!-- Subfolder Directory Listing -->
         <RefreshView Grid.Row="1" IsRefreshing="{Binding IsRefreshing}" Command="{Binding RefreshCommand}">
             <CollectionView ItemsSource="{Binding Subfolders}">
                 <CollectionView.EmptyView>
@@ -73,7 +69,6 @@
             </CollectionView>
         </RefreshView>
 
-        <!-- Selection Confirmation Bottom Bar -->
         <Border Grid.Row="2" Padding="{StaticResource BannerPadding}" StrokeShape="Rectangle"
                 BackgroundColor="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}"
                 Stroke="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" StrokeThickness="1">

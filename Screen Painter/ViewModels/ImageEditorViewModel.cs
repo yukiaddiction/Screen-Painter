@@ -15,6 +15,10 @@ using Screen_Painter.Services.Storage;
 
 namespace Screen_Painter.ViewModels;
 
+/// <summary>
+/// Edits framing (scale and offset) for a whole collection or as a per-image override. Offsets are
+/// stored in device pixels; the preview frame is a scaled-down copy of the screen.
+/// </summary>
 public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
 {
     private readonly ICollectionScheduler _scheduler;
@@ -128,6 +132,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         if (PreviewFrameWidth <= 0 || PreviewFrameHeight <= 0)
             return;
 
+        // Gestures arrive in preview units; scale them up to the device pixels offsets are stored in.
         double factorX = _screenWidthPx / PreviewFrameWidth;
         double factorY = _screenHeightPx / PreviewFrameHeight;
 
@@ -145,15 +150,14 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         if (delta <= 0)
             return;
 
+        // Pinch deltas are incremental ratios, so the running scale is their product (capped at 3x).
         _pinchRunningScale *= delta;
         Scale = Math.Clamp(_pinchRunningScale, ScaleMinimum, 3.0);
     }
 
     /// <summary>
-    /// Recomputes the ghost overlay's geometry for the current preview. Reading the picture header
-    /// is file I/O, and it used to run straight from the <see cref="PreviewImageSource"/> setter —
-    /// i.e. on the UI thread, once per preview swap (thumbnail, then high-res). It now runs off the
-    /// UI thread and is applied back on it, so the overlay appears a moment after the preview.
+    /// Reads the preview's dimensions off the UI thread (file I/O, once per preview swap) and applies
+    /// them back on it, so the ghost overlay appears a moment after the preview.
     /// </summary>
     private void UpdateGhostMetrics()
     {
@@ -171,7 +175,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
             {
                 try
                 {
-                    // A newer preview may have replaced this one while the header was being read.
+                    // A newer preview may have replaced this one while it was being read.
                     if (!string.Equals(source, _previewImageSource, StringComparison.Ordinal))
                         return;
 
@@ -179,7 +183,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
                 }
                 catch (InvalidOperationException)
                 {
-                    // Activity destroyed — safe to ignore
+                    // The activity was destroyed meanwhile; nothing left to update.
                 }
             });
         });
@@ -196,6 +200,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         {
             _imageWidthPx = dims.Value.Width;
             _imageHeightPx = dims.Value.Height;
+            // AspectFill into the preview frame: the larger ratio is the smallest scale that covers it.
             double baseScale = Math.Max(PreviewFrameWidth / dims.Value.Width, PreviewFrameHeight / dims.Value.Height);
             _ghostBaseWidth = dims.Value.Width * baseScale;
             _ghostBaseHeight = dims.Value.Height * baseScale;
@@ -208,6 +213,10 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         UpdateFramingLimits();
     }
 
+    /// <summary>
+    /// Derives scale and offset limits that keep the screen fully covered, then clamps the current
+    /// framing into them. Falls back to loose defaults until both sizes are known.
+    /// </summary>
     private void UpdateFramingLimits()
     {
         if (_imageWidthPx <= 0 || _imageHeightPx <= 0 || _screenWidthPx <= 0 || _screenHeightPx <= 0)
@@ -220,7 +229,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
             return;
         }
 
-        // AspectFill is the smallest scale that fully covers the screen — below it black shows
+        // Scale is relative to AspectFill, so anything below 1.0 would leave black bars.
         ScaleMinimum = 1.0;
         if (_framing.Scale < 1.0)
         {
@@ -230,10 +239,11 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
             OnPropertyChanged(nameof(GhostHeight));
         }
 
-        // Same math as the applied wallpaper, in device pixels
+        // Same math as the applied wallpaper, in device pixels: AspectFill size times the user scale.
         double baseScale = Math.Max(_screenWidthPx / _imageWidthPx, _screenHeightPx / _imageHeightPx);
         double displayedW = _imageWidthPx * baseScale * _framing.Scale;
         double displayedH = _imageHeightPx * baseScale * _framing.Scale;
+        // A centred image can pan by half its overflow each way; the 0.5 floor keeps a non-empty range.
         double maxOffX = Math.Max(0.5, (displayedW - _screenWidthPx) / 2.0);
         double maxOffY = Math.Max(0.5, (displayedH - _screenHeightPx) / 2.0);
 
@@ -259,6 +269,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
 
     public double PreviewFrameHeight { get; }
 
+    // Device-pixel offsets scaled down to preview-frame units.
     public double PreviewOffsetX => _screenWidthPx > 0 ? _framing.OffsetX * (PreviewFrameWidth / _screenWidthPx) : 0;
 
     public double PreviewOffsetY => _screenHeightPx > 0 ? _framing.OffsetY * (PreviewFrameHeight / _screenHeightPx) : 0;
@@ -345,12 +356,12 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         }
         catch
         {
-            // Fall back to configured dimensions
+            // Display info unavailable: keep the configured fallback size.
         }
         _screenWidthPx = screenW;
         _screenHeightPx = screenH;
 
-        // Preview frame mirrors the device screen aspect ratio within a 220x390 box
+        // Fit the screen's aspect ratio in a 220x390 box: full width first, height-limited if too tall.
         const double maxFrameWidth = 220.0;
         const double maxFrameHeight = 390.0;
         double aspect = screenH / screenW;
@@ -490,7 +501,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         if (string.IsNullOrEmpty(_identifier))
             return;
 
-        // Instant low-res preview while the high-res version is prepared
+        // Show the cached thumbnail at once while the high-res preview is prepared.
         var folder = _currentCollection.Folders?.FirstOrDefault(f => string.Equals(f.Id, _folderId, StringComparison.OrdinalIgnoreCase));
         if (folder != null && (string.IsNullOrEmpty(PreviewImageSource) || !File.Exists(PreviewImageSource)))
         {
@@ -518,6 +529,7 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
         }
     }
 
+    /// <summary>Sample picture for collection-wide framing: the first cached image, else the first local one.</summary>
     private async Task EnsureCollectionPreviewAsync()
     {
         if (HasPreviewImage)
@@ -544,8 +556,8 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
                 if (string.IsNullOrEmpty(first))
                     continue;
 
-                // An ImageSource cannot load a content:// URI, so a SAF picture has to be turned
-                // into the cached preview file first. A real filesystem path can be shown directly.
+                // ImageSource cannot load content:// URIs, so a SAF picture goes through the preview
+                // cache; a filesystem path is shown directly.
                 if (ImageKey.IsContentUri(first))
                 {
                     var preview = await _thumbnailService.GetOrCreatePreviewAsync(folder, first);

@@ -14,21 +14,14 @@ using MpBitmapImageBuilder = MediaPipe.Framework.Image.BitmapImageBuilder;
 using MpDelegate = MediaPipe.Tasks.Core.Delegates;
 using MpDetection = MediaPipe.Tasks.Components.Containers.Detection;
 using MpFaceDetector = MediaPipe.Tasks.Vision.FaceDetector.FaceDetector;
-// The binding keeps the generated options type nested inside the detector class.
 using MpFaceDetectorOptions = MediaPipe.Tasks.Vision.FaceDetector.FaceDetector.FaceDetectorOptions;
 using MpRunningMode = MediaPipe.Tasks.Vision.Core.RunningMode;
 
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// On-device face detection for auto-framing, backed by MediaPipe Tasks Vision and the bundled
-/// BlazeFace short-range model. Fully offline: no network access, and no image ever leaves the
-/// device.
-///
-/// <para>
-/// The Android Context is resolved lazily rather than injected, because this service is also
-/// constructed from receivers and the foreground service, where no Activity exists.
-/// </para>
+/// Offline face detection for auto-framing (MediaPipe + bundled BlazeFace short-range model); no image
+/// leaves the device. Uses the application Context because it also runs where no Activity exists.
 /// </summary>
 [SupportedOSPlatform("android")]
 public class FaceDetectorAndroid : IFaceDetector
@@ -36,17 +29,10 @@ public class FaceDetectorAndroid : IFaceDetector
     private readonly ILogger<FaceDetectorAndroid> _logger;
     private readonly object _initLock = new();
 
-    /// <summary>
-    /// Serialises the whole detect-and-configure path. MediaPipe's detector object is native and
-    /// single-use: two rotations detecting at once, or a detector being closed while another
-    /// thread is inside Detect, is a native crash that no managed catch can survive.
-    /// </summary>
     private readonly SemaphoreSlim _detectGate = new(1, 1);
 
-    /// <summary>When initialisation last failed, so the retry can be bounded rather than permanent.</summary>
     private DateTime _initFailedAtUtc = DateTime.MinValue;
 
-    /// <summary>How long a failed initialisation is trusted before it is attempted again.</summary>
     private static readonly TimeSpan InitRetryCooldown = TimeSpan.FromMinutes(5);
 
     private MpFaceDetector? _detector;
@@ -58,6 +44,10 @@ public class FaceDetectorAndroid : IFaceDetector
         _logger = logger;
     }
 
+    /// <summary>
+    /// Serialised end to end, including detector create/close: concurrent use of the native detector,
+    /// or closing it mid-Detect, is a native crash no managed catch survives.
+    /// </summary>
     public async Task<FaceDetectionResult?> DetectAsync(
         string imagePath,
         AutoFramingOptions options,
@@ -66,11 +56,9 @@ public class FaceDetectorAndroid : IFaceDetector
         if (string.IsNullOrEmpty(imagePath))
             return null;
 
-        // One detection at a time, including the create/close of the native detector it uses.
         await _detectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // MediaPipe inference is blocking native work; keep it off the caller's thread.
             return await Task.Run(() => DetectInternal(imagePath, options, cancellationToken), cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -85,22 +73,18 @@ public class FaceDetectorAndroid : IFaceDetector
         AutoFramingOptions options,
         CancellationToken cancellationToken)
     {
-        // Application.Context: detection runs on a background thread owned by the rotation service,
-        // and an activity reference there outlives the activity that created it.
         var context = global::Android.App.Application.Context;
         if (context == null)
             return null;
 
-        // Two passes: read the real dimensions first, then decode a bounded bitmap.
         var (width, height) = ReadImageSize(context, imagePath);
         if (width <= 0 || height <= 0)
             return null;
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // The decode budget is the AutoFraming "DetectionMaxPixels" setting. Clamped because the
-        // value is file-editable: an absurd one would force a full-size decode on a 48MP photo and
-        // take the process down with the OutOfMemoryError this bound exists to prevent.
+        // Clamped because the setting is file-editable: an absurd value would force a full-size
+        // decode of a 48MP photo and crash with the OutOfMemoryError this bound prevents.
         int maxLongEdge = Math.Clamp(
             options?.MaxPixels ?? AutoFramingOptions.PreferredDecodeLongEdge,
             256,
@@ -257,13 +241,9 @@ public class FaceDetectorAndroid : IFaceDetector
         }
     }
 
-    /// <summary>
-    /// Highest score across the detection's categories. BlazeFace emits a single "face" category,
-    /// but reading the list keeps this correct if the model is ever swapped.
-    /// </summary>
+    /// <summary>Takes the best category score: BlazeFace has one category, but this stays correct if the model changes.</summary>
     private static double ReadConfidence(MpDetection detection)
     {
-        // Same reason as Detections(): `categories(int)` suppresses the `categories()` getter.
         var categories = detection.Categories();
         if (categories == null || categories.Count == 0)
             return 1.0;
@@ -287,8 +267,8 @@ public class FaceDetectorAndroid : IFaceDetector
     }
 
     /// <summary>
-    /// Builds (and caches) the MediaPipe detector. Rebuilt only when the confidence floor changes,
-    /// since that is the sole option this project varies at runtime.
+    /// Cached detector, rebuilt only when the confidence floor (the only runtime-varied option) changes.
+    /// A failed init is retried after <see cref="InitRetryCooldown"/> rather than disabling auto-framing for good.
     /// </summary>
     private MpFaceDetector? GetDetector(global::Android.Content.Context context, AutoFramingOptions options)
     {
@@ -301,9 +281,6 @@ public class FaceDetectorAndroid : IFaceDetector
 
             if (_initFailed && _detector == null)
             {
-                // A failure is not necessarily permanent: an update can add the asset back, or the
-                // native library can fail once for a transient reason. Retry after a cooldown
-                // instead of disabling auto-framing for the rest of the install.
                 if (DateTime.UtcNow - _initFailedAtUtc < InitRetryCooldown)
                     return null;
 
@@ -317,8 +294,8 @@ public class FaceDetectorAndroid : IFaceDetector
 
                 var baseOptions = MpBaseOptions.InvokeBuilder()
                     .SetModelAssetPath(FaceDetectorModel.AssetName)
-                    // CPU only: this runs once per wallpaper on a downscaled bitmap, where CPU is
-                    // already fast enough, and it avoids the GPU delegate's extra native surface.
+                    // CPU is fast enough for one downscaled image per wallpaper and avoids the GPU
+                    // delegate's extra native surface.
                     .SetDelegate(MpDelegate.Cpu)
                     .Build();
 
@@ -334,8 +311,7 @@ public class FaceDetectorAndroid : IFaceDetector
             }
             catch (Exception ex)
             {
-                // Most likely the model asset is missing from the APK. Fail once and keep failing
-                // quietly: auto-framing then degrades to the user's existing manual framing.
+                // Usually a missing model asset; auto-framing degrades to manual framing.
                 _logger.LogWarning(ex, "Face detector initialisation failed — auto-framing falls back to manual framing");
                 _initFailed = true;
                 _initFailedAtUtc = DateTime.UtcNow;
@@ -361,9 +337,8 @@ public class FaceDetectorAndroid : IFaceDetector
     }
 
     /// <summary>
-    /// Decodes the image no larger than <paramref name="maxLongEdge"/> on its long edge, halving with
-    /// BitmapFactory's inSampleSize. Detection does not need full resolution, and this is what keeps
-    /// inference memory-bounded on a very large photo.
+    /// Decodes at power-of-two inSampleSize so the long edge fits <paramref name="maxLongEdge"/>, keeping
+    /// inference memory bounded on huge photos; detection doesn't need full resolution.
     /// </summary>
     private Bitmap? DecodeBounded(
         global::Android.Content.Context context,
@@ -381,8 +356,7 @@ public class FaceDetectorAndroid : IFaceDetector
                 sampleSize *= 2;
             }
 
-            // Face boxes are normalized against the bitmap MediaPipe actually sees, so the rotation
-            // has to happen before inference: a sideways face is much harder for BlazeFace to find.
+            // EXIF rotation must happen before inference: BlazeFace struggles with sideways faces.
             return AndroidBitmapLoader.DecodeSampled(context, imagePath, sampleSize,
                 onOpenError: ex => _logger.LogDebug(ex, "Could not open the image stream for face detection"));
         }

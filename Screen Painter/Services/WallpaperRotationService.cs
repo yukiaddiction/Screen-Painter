@@ -28,11 +28,6 @@ public class WallpaperRotationService : IWallpaperRotationService
     private readonly IRecentImageHistory _recentHistory;
     private readonly ILogger<WallpaperRotationService> _logger;
 
-    /// <summary>
-    /// How many cached pictures are examined per rotation when looking for one that is not too
-    /// recent. Selection takes the oldest cached file, so a small cap is enough to step past the
-    /// last few rotations without turning the choice into a scan of the whole cache.
-    /// </summary>
     private const int MaxCandidateAttempts = 5;
 
     public WallpaperRotationService(
@@ -51,6 +46,10 @@ public class WallpaperRotationService : IWallpaperRotationService
         _logger = logger;
     }
 
+    /// <summary>
+    /// Applies the next cached image that passes the repeat rule, falling back to a local folder.
+    /// A cached file is deleted once applied; only successful applies are recorded as shown.
+    /// </summary>
     public async Task RotateCollectionWallpaperAsync(
         WallpaperCollection collection,
         TargetScreen target,
@@ -126,9 +125,7 @@ public class WallpaperRotationService : IWallpaperRotationService
 
             if (success)
             {
-                // Remembered only after the wallpaper service confirms it, and remembered from the
-                // local path — the cached file is deleted a line above, so this is the last moment
-                // the identity can be derived from it.
+                // Identity comes from the path alone, so it still works after the cached file was deleted above.
                 await _recentHistory.RecordAppliedAsync(collection.Id, nextImagePath);
             }
         }
@@ -139,9 +136,8 @@ public class WallpaperRotationService : IWallpaperRotationService
     }
 
     /// <summary>
-    /// Picks a picture from a local folder, stepping past the ones shown too recently. When every
-    /// candidate is still inside the window the least recently shown one is used instead, so a
-    /// folder too small to satisfy the rule keeps rotating rather than stopping.
+    /// Random pick among pictures not shown too recently; if none qualify, the least recently shown
+    /// one is used so a folder too small for the rule keeps rotating instead of stopping.
     /// </summary>
     private LocalCandidate SelectLocalCandidate(
         IReadOnlyList<string> files,
@@ -178,11 +174,7 @@ public class WallpaperRotationService : IWallpaperRotationService
             true);
     }
 
-    /// <summary>
-    /// Reads one collection's repeat-prevention settings and the pictures it must avoid. Read once
-    /// per rotation so every picture considered during that rotation is judged against the same
-    /// snapshot.
-    /// </summary>
+    /// <summary>Read once per rotation so every candidate is judged against the same history snapshot.</summary>
     private async Task<RepeatDecision> ResolveRepeatDecisionAsync(WallpaperCollection collection)
     {
         if (!collection.AvoidRecentRepeats)
@@ -191,8 +183,7 @@ public class WallpaperRotationService : IWallpaperRotationService
         int rotationWindow = AppConstants.DeduplicationRotationWindow;
         int timeWindowMinutes = AppConstants.DeduplicationTimeWindowMinutes;
 
-        // The rotation rule clamps its window to the size of the pool, so a picture further back than
-        // that can never block anything and does not need to be read.
+        // Entries further back than the rotation window can never block a pick, so they aren't read.
         int lookback = System.Math.Min(
             rotationWindow + 1,
             AppConstants.DeduplicationMaxEntriesPerCollection);

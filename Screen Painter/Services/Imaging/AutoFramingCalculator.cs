@@ -94,20 +94,13 @@ public static class AutoFramingCalculator
         double targetW = targetWidth;
         double targetH = targetHeight;
 
-        // The crop scale the phone resolution actually requires to fill the wallpaper surface.
+        // "Cover" scale: the smallest uniform scale at which the image fills the surface on both axes.
         double baseFillScale = Math.Max(targetW / imageW, targetH / imageH);
         if (baseFillScale <= 0)
             return null;
 
-        // Fill is both the floor and the ceiling. Above it the picture would be cropped tighter
-        // than covering the screen requires, which throws away picture for a framing that panning
-        // can usually reach anyway; below it a screen edge would show through. The user's own zoom
-        // stays a fine-tune multiplier on top of that, exactly as it was, so a hand-set zoom still
-        // magnifies the framing the editor previewed.
-        //
-        // A non-finite zoom (NaN or infinity, which a hand-edited or corrupted config can carry)
-        // would poison every later computation and reach the wallpaper service as a NaN matrix, so
-        // it is treated as "no zoom" rather than propagated.
+        // Fill is the scale; zooming in further would discard picture that panning can usually reach.
+        // A NaN/infinite zoom from a corrupt config would end up as a NaN matrix, so it means "no zoom".
         double zoom = 1.0;
         if (double.IsFinite(baseConfig.Scale) && baseConfig.Scale > 1.0)
             zoom = baseConfig.Scale;
@@ -117,10 +110,8 @@ public static class AutoFramingCalculator
         double scaledW = imageW * scale;
         double scaledH = imageH * scale;
 
-        // Placement is computed as an absolute top-left for the scaled image, but the contract with
-        // the wallpaper service is relative: it centres the scaled image first and then adds the
-        // offset (see ApplyDeviceFullScreenFraming). Subtracting that centring term here is what
-        // makes the two agree.
+        // Top-left at which the scaled image is centred. The wallpaper service centres first and then
+        // adds the offset, so offsets below are expressed relative to this.
         double centredX = (targetW - scaledW) / 2.0;
         double centredY = (targetH - scaledH) / 2.0;
 
@@ -154,9 +145,7 @@ public static class AutoFramingCalculator
 
         return new ImageFramingConfig
         {
-            // The service multiplies this by its own baseFillScale, so hand back the ratio.
             Scale = scale / baseFillScale,
-            // The user's manual offset stays a pure fine-tune on top of the computed placement.
             OffsetX = (placedX - centredX) + baseConfig.OffsetX,
             OffsetY = (placedY - centredY) + baseConfig.OffsetY
         };
@@ -496,9 +485,8 @@ public static class AutoFramingCalculator
     }
 
     /// <summary>
-    /// Picks the subject band: the union of every face that clears the confidence floor and is a
-    /// comparable size to the largest one, extended below the tallest face by
-    /// <see cref="AutoFramingOptions.TorsoExtendRatio"/> so the head-and-torso read is preserved.
+    /// The largest confident face anchors the subject; other faces join only if at least
+    /// <see cref="AutoFramingOptions.RelativeFaceAreaRatio"/> of its area, so background faces are ignored.
     /// </summary>
     public static SubjectBand? SelectSubjects(
         IReadOnlyList<FaceBox>? faces,
@@ -512,7 +500,6 @@ public static class AutoFramingCalculator
         if (imageWidth <= 0 || imageHeight <= 0)
             return null;
 
-        // The anchor is the largest face: the subject the picture is most likely about.
         FaceBox? primary = null;
         foreach (var face in faces)
         {
@@ -560,7 +547,8 @@ public static class AutoFramingCalculator
         if (!any || right <= left || bottom <= top)
             return null;
 
-        // The subject continues below the faces: shoulders and any held prop or gesture.
+        // Extend below the faces by TorsoExtendRatio x the tallest face height (shoulders, held props,
+        // gestures), capped at the image bottom.
         double bandBottom = Math.Min(bottom + (tallest * Math.Max(0.0, options.TorsoExtendRatio)), 1.0);
 
         return new SubjectBand

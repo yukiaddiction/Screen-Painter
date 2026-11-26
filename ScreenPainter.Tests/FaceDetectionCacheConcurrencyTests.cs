@@ -8,12 +8,12 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// Concurrency of the detection cache. Two defects are pinned here: readers enumerated the shared
-/// entry list after the lock was released (so a concurrent store crashed them), and two callers
-/// asking for the same picture both ran the model.
+/// Detection cache concurrency. Guards two defects: readers enumerated the shared entry list outside
+/// the lock (crashing on a concurrent store), and simultaneous requests for one picture both ran the model.
 /// </summary>
 public class FaceDetectionCacheConcurrencyTests
 {
+    /// <summary>The delay keeps concurrent callers overlapping, so a missing de-duplication shows up as extra calls.</summary>
     private sealed class SlowCountingDetector : IFaceDetector
     {
         private readonly FaceDetectionResult _result;
@@ -76,7 +76,7 @@ public class FaceDetectionCacheConcurrencyTests
                 }
             });
 
-            // An enumerate-while-modified InvalidOperationException would fault one of these.
+            // A collection-modified InvalidOperationException would fault one of these.
             await Task.WhenAll(writer, reader).WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally

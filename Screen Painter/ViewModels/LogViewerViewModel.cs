@@ -7,24 +7,19 @@ using Screen_Painter.Services.Logging;
 
 namespace Screen_Painter.ViewModels;
 
+/// <summary>
+/// Pages the log from the end: opens on the newest lines and prepends older pages on demand, so a
+/// large log never has to be read or rendered all at once.
+/// </summary>
 public class LogViewerViewModel : BaseViewModel
 {
-    /// <summary>
-    /// Lines read per page. The viewer opens on the newest page and pulls older ones on demand;
-    /// the whole log used to be rendered inside a single Label, which is what made opening it slow.
-    /// </summary>
     private const int PageSize = 500;
 
     private readonly LogService _logService;
     private bool _shouldShowOlder;
 
-    /// <summary>
-    /// The visible window of the log, oldest first. A CollectionView virtualises it, so only the
-    /// rows on screen are ever created however many pages have been loaded.
-    /// </summary>
     public ObservableCollection<string> Lines { get; } = new();
 
-    /// <summary>Hides the paging button once the oldest line on disk is on screen.</summary>
     public bool ShouldShowOlder
     {
         get => _shouldShowOlder;
@@ -49,13 +44,13 @@ public class LogViewerViewModel : BaseViewModel
         OpenFileCommand = new AsyncCommand(async () => await _logService.OpenLogFileAsync());
     }
 
-    /// <summary>Loads the newest page. Called when the page appears and by the refresh command.</summary>
+    /// <summary>
+    /// Reloads the newest lines, keeping as many as are already shown so a refresh doesn't undo paging.
+    /// </summary>
     public async Task LoadTailAsync()
     {
         await RunBusyAsync(async () =>
         {
-            // Refresh keeps the window the user has already paged open, so a refresh does not undo
-            // the paging; the first load still starts at one page.
             int take = Math.Max(PageSize, Lines.Count);
             var (lines, hasOlder) = await ReadPageAsync(take, 0);
 
@@ -76,7 +71,6 @@ public class LogViewerViewModel : BaseViewModel
         {
             var (older, hasOlder) = await ReadPageAsync(PageSize, Lines.Count);
 
-            // Older lines go in front: the window stays chronological however many pages are open.
             for (int i = older.Count - 1; i >= 0; i--)
                 Lines.Insert(0, older[i]);
 
@@ -93,8 +87,7 @@ public class LogViewerViewModel : BaseViewModel
     }
 
     /// <summary>
-    /// Reads one page and says whether an older one exists. One extra line is requested and then
-    /// dropped: a page that is exactly full otherwise looks like the end of the log.
+    /// Reads one page plus a probe line; the probe only reveals whether older lines exist and is dropped.
     /// </summary>
     private async Task<(List<string> Lines, bool HasOlder)> ReadPageAsync(int take, int skipFromEnd)
     {

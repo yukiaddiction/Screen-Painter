@@ -3,8 +3,8 @@ using Screen_Painter.Services.Logging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The defect: files were sorted by rotation suffix ascending, so the concatenation ran newest to
-/// oldest and the "tail" of the log viewer was the oldest lines on disk after any rotation.
+/// Log file ordering. Guards against sorting by rotation suffix ascending, which made the log
+/// viewer's tail show the oldest lines after any rotation.
 /// </summary>
 public class LogFileOrderTests
 {
@@ -40,7 +40,6 @@ public class LogFileOrderTests
         Assert.Equal(999, LogFileOrder.RotationIndexOf("app.notes.log"));
         Assert.Equal(999, LogFileOrder.RotationIndexOf(null));
 
-        // 999 means "oldest", so an unrecognised name is ordered before every numbered rotation.
         Assert.True(LogFileOrder.Compare("app.3.log", "app.notes.log") > 0);
     }
 

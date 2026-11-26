@@ -10,12 +10,8 @@
              Shell.NavBarIsVisible="False"
              BackgroundColor="{StaticResource DarkPageBg}">
 
-    <!--
-      Browse tab: an always-dark canvas. The palette is the app's own dark side (see Colors.xaml)
-      rather than a second theme, so the gallery reads as the same product as Rotate and Settings.
-      Cards carry a picture and a name only; the actions that used to live on them belong to the
-      Rotate tab now.
-    -->
+    <!-- Always-dark canvas built from the app's own dark palette rather than a second theme,
+         so Browse still reads as the same product as Rotate and Settings. -->
     <Grid RowDefinitions="Auto, *">
 
         <Grid Grid.Row="0" Padding="20,18,16,10" ColumnDefinitions="*, Auto">
@@ -61,7 +57,6 @@
                             </Border.GestureRecognizers>
 
                             <Grid>
-                                <!-- Collage: up to 4 wallpapers in a 2x2 grid -->
                                 <Grid IsVisible="{Binding HasPreview}"
                                       RowDefinitions="*, *" ColumnDefinitions="*, *"
                                       RowSpacing="{StaticResource CollageCellSpacing}"
@@ -76,7 +71,6 @@
                                            Source="{Binding Preview4}" IsVisible="{Binding HasPreview4}" />
                                 </Grid>
 
-                                <!-- Loading skeleton with gradient sweep shimmer -->
                                 <Grid IsVisible="{Binding IsPreviewLoading}"
                                       RowDefinitions="*, *" ColumnDefinitions="*, *"
                                       RowSpacing="{StaticResource CollageCellSpacing}"
@@ -102,7 +96,6 @@
                                     </BoxView>
                                 </Grid>
 
-                                <!-- Empty placeholder -->
                                 <VerticalStackLayout IsVisible="{Binding ShowPlaceholder}"
                                                      VerticalOptions="Center" HorizontalOptions="Center"
                                                      Spacing="{StaticResource TightSpacing}">
@@ -112,7 +105,6 @@
                                     <Label Text="No pictures yet" Style="{StaticResource BentoMetaSub}" HorizontalOptions="Center" />
                                 </VerticalStackLayout>
 
-                                <!-- Minimal metadata -->
                                 <BoxView Style="{StaticResource BentoScrim}" />
                                 <VerticalStackLayout VerticalOptions="End" Padding="12,0,12,11" Spacing="1">
                                     <Label Text="{Binding Name}" Style="{StaticResource BentoMeta}" />

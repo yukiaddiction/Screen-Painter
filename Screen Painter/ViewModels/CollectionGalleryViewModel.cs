@@ -49,10 +49,6 @@ public class GalleryImageItem : INotifyPropertyChanged
     }
     private bool _hasOverride;
 
-    /// <summary>
-    /// Height of this picture's tile in the Gallery bento grid, assigned from its position so the
-    /// grid can alternate tall and short rows. Presentation only.
-    /// </summary>
     public double BentoTileHeight
     {
         get => _bentoTileHeight;
@@ -61,6 +57,10 @@ public class GalleryImageItem : INotifyPropertyChanged
     private double _bentoTileHeight = 196;
 }
 
+/// <summary>
+/// Paged picture grid for one collection. Pages are restored from a fresh saved manifest, thumbnails
+/// are generated only around the visible range, and all work hangs off a cancellable session token.
+/// </summary>
 public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 {
     private readonly ICollectionScheduler _scheduler;
@@ -74,11 +74,6 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     private PagedImageEnumerator? _enumerator;
     private CancellationTokenSource? _sessionCts;
 
-    /// <summary>
-    /// True while the gallery page is on screen. Thumbnail paths are only assigned while this is
-    /// set: assigning one after the Android activity is gone queues a decode for a dead activity and
-    /// logs "You cannot start a load for a destroyed activity" for every tile.
-    /// </summary>
     public bool IsPageVisible { get; set; } = true;
     private readonly Dictionary<string, CancellationTokenSource> _thumbJobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _thumbJobsLock = new();
@@ -164,6 +159,10 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     private int _initVersion;
 
+    /// <summary>
+    /// Loads the collection and restores its manifest if still fresh. A version counter abandons the
+    /// run after each await if a newer navigation has started another one.
+    /// </summary>
     private async Task InitializeAsync()
     {
         var version = Interlocked.Increment(ref _initVersion);
@@ -176,7 +175,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
             _collection = await _scheduler.GetCollectionByIdAsync(_collectionId);
             if (version != Volatile.Read(ref _initVersion))
-                return; // Superseded by a newer initialization
+                return;
             if (_collection == null)
             {
                 StatusText = "Collection not found.";
@@ -213,8 +212,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                 }
             }
 
-            // Restored pages are on screen before any page is appended, so they earn their heights
-            // now; LoadMoreAsync only re-rhythms the slice it actually added.
+            // Restored items need heights here; LoadMoreAsync only sizes the slice it appends.
             ApplyBentoRhythm(0);
 
             HasMore = _enumerator.HasMore;
@@ -257,7 +255,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
             ? _thumbnailService.GetExistingThumbnailPath(folder, imageRef.Identifier)
             : null;
 
-        // Invalidate stale thumbnail when the source picture changed (modified & re-uploaded)
+        // The source changed since the previous scan, so its cached thumbnail is stale.
         if (thumbnailPath != null && folder != null && imageRef.LastModifiedUtc.HasValue &&
             _previousModified.TryGetValue(imageRef.Identifier, out var previous) &&
             previous.HasValue && previous.Value != imageRef.LastModifiedUtc.Value)
@@ -280,7 +278,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
     public async Task LoadMoreAsync()
     {
-        // A page that has come back from the viewer or the editor has no live token yet.
+        // A page back from the viewer or editor may still hold a cancelled token.
         ResumeSession();
 
         if (_enumerator == null || _sessionCts == null || !_enumerator.HasMore || IsLoadingMore)
@@ -320,7 +318,6 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         }
         catch (OperationCanceledException)
         {
-            // Session ended
         }
         catch (Exception ex)
         {
@@ -349,7 +346,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         {
             CancelAllThumbnailJobs();
 
-            // Keep current timestamps so modified pictures get stale thumbnails invalidated on rescan
+            // Remember current timestamps so the rescan can spot changed pictures and drop their thumbnails.
             _previousModified = Images
                 .Where(i => i.LastModifiedUtc.HasValue)
                 .GroupBy(i => i.Identifier, StringComparer.OrdinalIgnoreCase)
@@ -376,12 +373,16 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         }
     }
 
+    /// <summary>
+    /// Drops framing overrides for pictures that no longer exist, but only after a complete scan
+    /// with no listing failures, once per session.
+    /// </summary>
     private async Task MaybePruneOverridesAsync()
     {
         if (_prunedThisSession || _enumerator == null || _enumerator.HasMore || _enumerator.HasListingFailures)
             return;
 
-        // Conservative guard: never prune based on an empty scan result
+        // An empty scan is never trusted as proof that every override is orphaned.
         if (Images.Count == 0 || _overrideKeys.Count == 0)
             return;
 
@@ -428,6 +429,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
             return;
 
         var lookahead = AppConstants.GalleryViewportLookahead;
+        // Window = visible range, extended by half the lookahead behind and the full lookahead ahead.
         var windowStart = Math.Max(0, firstVisible - (lookahead / 2));
         var windowEnd = Math.Min(Images.Count - 1, lastVisible + lookahead);
 
@@ -439,7 +441,6 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
 
         lock (_thumbJobsLock)
         {
-            // Cancel jobs that scrolled out of the window
             var stale = _thumbJobs.Keys.Where(k => !wanted.Contains(k)).ToList();
             foreach (var key in stale)
             {
@@ -485,6 +486,7 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
                     {
                         try
                         {
+                            // Assigning after the activity is gone queues a decode for a destroyed activity.
                             if (!IsPageVisible)
                                 return;
 
@@ -496,7 +498,6 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
             }
             catch (OperationCanceledException)
             {
-                // Scrolled away — expected
             }
             catch (Exception ex)
             {
@@ -524,10 +525,8 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Assigns the staggered tile heights for the bento grid. Pictures are only ever appended, so
-    /// an existing tile keeps the height its position already earned; only the slice that starts at
-    /// <paramref name="startIndex"/> is recomputed instead of walking the whole loaded gallery after
-    /// every page.
+    /// Assigns bento tile heights by position. Pictures are only appended, so only the slice from
+    /// <paramref name="startIndex"/> needs recomputing.
     /// </summary>
     private void ApplyBentoRhythm(int startIndex)
     {
@@ -538,13 +537,9 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Opens the full-screen preview on <paramref name="item"/>.
+    /// Opens the full-screen viewer. Images is passed by reference so swiping browses exactly the
+    /// loaded list, with no second scan or pagination.
     /// </summary>
-    /// <remarks>
-    /// The loaded pictures are handed over by reference rather than by id, so swiping in the
-    /// preview browses exactly what the user was already scrolling: no second folder scan and no
-    /// second pagination.
-    /// </remarks>
     public async Task OpenViewerAsync(GalleryImageItem? item)
     {
         if (item == null || string.IsNullOrEmpty(_collectionId))
@@ -621,11 +616,8 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Re-arms the session token after the page comes back. Cancelling on disappear is right —
-    /// in-flight thumbnail and scan jobs must not outlive the page — but the cancellation was
-    /// permanent: returning from the image viewer or the editor left a cancelled token behind, so
-    /// LoadMore asked for a token that was already dead and the grid stopped paging and
-    /// thumbnailing until the page was rebuilt.
+    /// Re-arms a cancelled session token when the page returns; otherwise paging and thumbnailing
+    /// would stay dead after coming back from the viewer or editor.
     /// </summary>
     public void ResumeSession()
     {
@@ -637,10 +629,8 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Ends the current session and starts a fresh one, then waits for any in-flight page load to
-    /// observe the cancellation. A refresh that merely resumed left the page that was already loading
-    /// running against the old scan: its rows were appended to the rebuilt list and could overwrite
-    /// the new one.
+    /// Replaces the session and waits for any in-flight page load to finish, so rows from the old
+    /// scan are never appended to the rebuilt list.
     /// </summary>
     private async Task RestartSessionAsync()
     {
@@ -648,9 +638,8 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
         _sessionCts?.Dispose();
         _sessionCts = new CancellationTokenSource();
 
-        // The cancelled page releases this in its own finally. Waiting for it means the refresh's
-        // LoadMoreAsync cannot fail its non-blocking acquire and leave an empty gallery instead. The
-        // wait is bounded in case a provider ignores cancellation and never returns.
+        // Otherwise the refresh's non-blocking LoadMoreAsync acquire could fail and leave the gallery
+        // empty. Bounded in case a provider ignores cancellation.
         if (await _loadLock.WaitAsync(TimeSpan.FromSeconds(5)))
             _loadLock.Release();
     }

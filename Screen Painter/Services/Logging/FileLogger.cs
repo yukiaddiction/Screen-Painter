@@ -11,20 +11,9 @@ using Microsoft.Maui.Storage;
 namespace Screen_Painter.Services.Logging;
 
 /// <summary>
-/// Writes formatted log lines to <c>logs/app.log</c> through one ordered background writer.
-///
-/// <para>
-/// <see cref="Log"/> only formats the line and enqueues it on a channel; a single long-lived loop
-/// drains that channel into one buffered <see cref="StreamWriter"/>. The previous implementation
-/// opened, appended and closed the file for every line, which paid a file open per entry, and left
-/// the order of concurrent lines to whichever caller happened to take a lock first.
-/// </para>
-///
-/// <para>
-/// A failed append is retried and then reported to <see cref="Debug"/>; it is never swallowed by an
-/// empty catch. Rotation (1 MB, three backups, seven-day purge) still runs on this writer thread, so
-/// the file is never moved while another thread is in the middle of a write.
-/// </para>
+/// Logs to <c>logs/app.log</c>: callers only enqueue on a channel, and one background loop writes
+/// through a single buffered writer, preserving order without a file open per line. Rotation runs on
+/// that same loop so the file is never moved mid-write; failures go to Debug, never swallowed.
 /// </summary>
 public class FileLogger : ILogger
 {
@@ -35,13 +24,10 @@ public class FileLogger : ILogger
     private const int RetentionDays = 7;
     private const int AppendAttempts = 3;
 
-    /// <summary>UTF-8 without a BOM, matching what <c>File.AppendAllText</c> produced before.</summary>
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private static readonly TimeSpan AppendRetryDelay = TimeSpan.FromMilliseconds(50);
 
-    // One queue, one reader: lines reach the file in exactly the order Log() accepted them. It is
-    // unbounded so a caller never blocks behind disk I/O — the UI thread logs too.
     private static readonly Channel<LogEntry> PendingLines = Channel.CreateUnbounded<LogEntry>(
         new UnboundedChannelOptions
         {
@@ -52,10 +38,9 @@ public class FileLogger : ILogger
 
     private readonly string _categoryName;
 
+    /// <summary>A static constructor (not a field initializer) so every static field is set before the writer starts draining.</summary>
     static FileLogger()
     {
-        // A static constructor (rather than a field initialiser) guarantees every static field the
-        // writer touches is initialised before the first line can be drained.
         _ = Task.Run(DrainAsync);
     }
 
@@ -72,13 +57,10 @@ public class FileLogger : ILogger
     {
         if (!IsEnabled(logLevel)) return;
 
-        // Redacted here rather than at each call site: this is the one place every line passes
-        // through, so a URL that carries credentials or a signed query cannot reach the file.
+        // Redact here, the one place every line passes, so no call site can leak credentials in a URL.
         var message = LogRedactor.Text(formatter(state, exception));
         var entry = FormatLogEntry(logLevel, message, exception);
 
-        // Handing the line to the writer is the only I/O the calling thread does; the write itself
-        // happens on the single background loop, which keeps the submitted order.
         if (!PendingLines.Writer.TryWrite(LogEntry.ForLine(entry)))
         {
             ReportFailure("Enqueue", new InvalidOperationException("The log writer has stopped; this line was not written."));
@@ -86,13 +68,8 @@ public class FileLogger : ILogger
     }
 
     /// <summary>
-    /// Completes once every line submitted before this call has reached the file.
-    ///
-    /// <para>
-    /// The writer batches appends, so call this when the process may stop soon (a window stopping,
-    /// app teardown) instead of losing buffered lines with it. Resolves immediately when the writer
-    /// has already stopped, so a shutdown can never hang on a flush that will not happen.
-    /// </para>
+    /// Completes once every earlier line is on disk; call before the process may stop. Returns
+    /// immediately if the writer has stopped, so shutdown can't hang on it.
     /// </summary>
     public static async Task FlushAsync(CancellationToken cancellationToken = default)
     {
@@ -149,8 +126,7 @@ public class FileLogger : ILogger
                     await AppendLineAsync(state, item.Line!).ConfigureAwait(false);
                 }
 
-                // One flush per drained batch: a burst of lines costs one write syscall, while a
-                // lone line still reaches the file immediately because its batch ends at once.
+                // One flush per drained batch: a burst costs one write, a lone line still lands at once.
                 FlushWriter(state, "Flush");
             }
         }
@@ -160,8 +136,7 @@ public class FileLogger : ILogger
         }
         finally
         {
-            // Never leave a flush caller waiting on a queue nothing reads any more, and release the
-            // file handle so the log viewer (or the next process) sees a complete file.
+            // Release any flush waiters on a queue nobody reads any more, and free the file handle.
             CloseWriter(state);
             PendingLines.Writer.TryComplete();
 
@@ -192,16 +167,13 @@ public class FileLogger : ILogger
             }
             catch (Exception ex) when (attempt < AppendAttempts)
             {
-                // Retain the line and retry: a transient failure (directory not ready, file briefly
-                // locked by the viewer) must not cost the entry.
+                // Transient failures (directory not ready, file briefly locked) must not cost the line.
                 ReportFailure($"Append (attempt {attempt})", ex);
                 CloseWriter(state);
                 await Task.Delay(AppendRetryDelay).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                // Even when the line is finally given up on, the failure is observable — an empty
-                // catch here is exactly the silent loss this writer exists to prevent.
                 ReportFailure("Append", ex);
                 CloseWriter(state);
                 return;
@@ -236,16 +208,13 @@ public class FileLogger : ILogger
             FileAccess.Write,
             FileShare.ReadWrite | FileShare.Delete);
 
-        // Buffered UTF-8 writer kept open between lines. The sharing matches LogService's reader so
-        // the log viewer can refresh while the app is still writing.
+        // Sharing matches LogService's reader so the log viewer can refresh while the app writes.
         state.Writer = new StreamWriter(stream, Utf8NoBom) { AutoFlush = false };
         state.WrittenBytes = stream.Length;
     }
 
     private static void Rotate(WriterState state, string logDirectory, string logPath)
     {
-        // The file has to be closed before it can be moved; doing this on the writer thread keeps
-        // every other caller out of the file while it is replaced.
         CloseWriter(state);
 
         try
@@ -267,12 +236,10 @@ public class FileLogger : ILogger
         }
         catch (Exception ex)
         {
-            // Rotation is housekeeping, not correctness: keep appending to the existing file so the
-            // line in hand is not lost, and report why the rollover did not happen.
+            // Rotation is housekeeping: on failure keep appending to the existing file.
             ReportFailure("Rotate", ex);
         }
 
-        // Reopens app.log — fresh after a successful roll, the same file after a failed one.
         OpenWriter(state, logDirectory, logPath);
     }
 
@@ -287,8 +254,7 @@ public class FileLogger : ILogger
         }
         catch (Exception ex)
         {
-            // Buffered lines may not have reached the disk; report it rather than let a failed flush
-            // look like success, and drop the broken stream so the next line reopens the file.
+            // Drop the broken stream so the next line reopens the file.
             ReportFailure(operation, ex);
             CloseWriter(state);
         }
@@ -315,10 +281,9 @@ public class FileLogger : ILogger
 
     private static string GetLogDirectory() => Path.Combine(FileSystem.AppDataDirectory, LogDirectoryName);
 
+    /// <summary>The logger can't log its own failures, so they go to the Debug output instead.</summary>
     private static void ReportFailure(string operation, Exception exception)
     {
-        // There is no second log to write to from here, so the debug channel that AddDebug() already
-        // wires up is the observable surface: a failing log path is visible instead of swallowed.
         Debug.WriteLine($"[FileLogger] {operation} failed: {exception.GetType().Name}: {exception.Message}");
     }
 
@@ -341,13 +306,12 @@ public class FileLogger : ILogger
         }
         catch (Exception ex)
         {
-            // Purging is housekeeping; a missing or locked file must not break startup, but the
-            // failure should still be visible.
+            // A missing or locked file must not break startup.
             ReportFailure("Purge", ex);
         }
     }
 
-    /// <summary>One item in the writer queue: either a formatted line or a request to flush.</summary>
+    /// <summary>A queued line, or a flush request that completes when the writer reaches it.</summary>
     private readonly struct LogEntry
     {
         private LogEntry(string? line, TaskCompletionSource? flush)
@@ -365,7 +329,7 @@ public class FileLogger : ILogger
         public static LogEntry ForFlush(TaskCompletionSource completion) => new LogEntry(null, completion);
     }
 
-    /// <summary>Mutable state owned exclusively by the writer loop.</summary>
+    /// <summary>Owned exclusively by the writer loop.</summary>
     private sealed class WriterState
     {
         public StreamWriter? Writer { get; set; }

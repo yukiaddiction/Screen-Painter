@@ -4,8 +4,8 @@ using Screen_Painter.Services;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The cooldown bookkeeping of the update check. The defect: a manual check wrote the persisted
-/// automatic-check stamp, so the automatic check then skipped the following day entirely.
+/// Update-check cooldown bookkeeping. Guards against a manual check writing the automatic-check stamp,
+/// which made the next day's automatic check skip entirely.
 /// </summary>
 public class UpdateCheckPolicyTests
 {
@@ -28,7 +28,6 @@ public class UpdateCheckPolicyTests
     [Fact]
     public void ManualCheck_IsNotBlockedByTheAutoCooldown()
     {
-        // An automatic check five minutes ago must not stop the user from asking now.
         Assert.True(UpdateCheckPolicy.ShouldCheck(true, Now, Now.AddMinutes(-5), DateTime.MinValue));
     }
 

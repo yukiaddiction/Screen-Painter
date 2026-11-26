@@ -1,22 +1,19 @@
 namespace Screen_Painter;
 
+/// <summary>
+/// Static facade over the bound <see cref="AppSettings"/> plus fixed preference keys, so code that
+/// cannot take DI still reads the same appsettings.json values.
+/// </summary>
 public static class AppConstants
 {
     private static AppSettings? _settings;
 
-    /// <summary>
-    /// The one settings instance this process was configured with. Reading before the composition
-    /// root has bound it is a programming error, so it fails loudly instead of silently handing out
-    /// compiled defaults that ignore appsettings.json.
-    /// </summary>
     private static AppSettings Settings => _settings
         ?? throw new InvalidOperationException("AppConstants.Initialize must be called before app settings are read.");
 
     /// <summary>
-    /// Binds the tunables exactly once per process. Re-initialising used to replace the instance
-    /// every component had already captured without telling anyone; a second call is now treated
-    /// as the composition bug it is. Call it from <c>MauiProgram</c> right after binding
-    /// <see cref="AppSettings"/>, before any service or page is resolved.
+    /// Must run once from <c>MauiProgram</c> before any service resolves. Earlier reads throw rather than
+    /// fall back to compiled defaults; a second call throws because components captured the first.
     /// </summary>
     public static void Initialize(AppSettings settings)
     {
@@ -26,34 +23,26 @@ public static class AppConstants
             throw new InvalidOperationException("AppConstants has already been initialised for this process.");
     }
 
-    // Wallpaper
     public static int FallbackDisplayWidth => Settings.Wallpaper.FallbackDisplayWidth;
     public static int FallbackDisplayHeight => Settings.Wallpaper.FallbackDisplayHeight;
     public static int WallpaperPostApplyDelayMs => Settings.Wallpaper.PostApplyDelayMs;
 
-    // Foreground Service
     public static int ForegroundServicePollingIntervalSeconds => Settings.ForegroundService.PollingIntervalSeconds;
 
-    // HTTP
     public static int HttpRequestTimeoutSeconds => Settings.Http.RequestTimeoutSeconds;
     public static int HttpDownloadTimeoutSeconds => Settings.Http.DownloadTimeoutSeconds;
     public static int MaxHttpRedirects => Settings.Http.MaxRedirects;
 
-    // WebDAV
     public static int MaxWebDavRecursionDepth => Settings.WebDav.MaxRecursionDepth;
 
-    // Cache
     public static int DefaultCacheCountPerCollection => Settings.Cache.DefaultCountPerCollection;
     public static long MaxCacheSizeBytes => Settings.Cache.MaxSizeBytes;
 
-    // Alarm
     public static long DefaultAlarmIntervalMs => Settings.Alarm.IntervalMs;
 
-    // Wake Lock
     public static int WakeLockTimeoutMs => Settings.WakeLock.TimeoutMs;
     public static int RecentRotationThresholdSeconds => Settings.WakeLock.RecentRotationThresholdSeconds;
 
-    // Gallery
     public static int GalleryPageSize => Settings.Gallery.PageSize;
     public static int GalleryManifestTtlMinutes => Settings.Gallery.ManifestTtlMinutes;
     public static int GalleryThumbnailMaxPixels => Settings.Gallery.ThumbnailMaxPixels;
@@ -63,7 +52,6 @@ public static class AppConstants
     public static long GalleryMaxThumbCacheSizeBytes => Settings.Gallery.MaxThumbCacheSizeBytes;
     public static long GalleryMaxPreviewCacheSizeBytes => Settings.Gallery.MaxPreviewCacheSizeBytes;
 
-    // App
     public static string DefaultAppTheme => Settings.App.DefaultTheme;
     public static int PromptMaxLength => Settings.App.PromptMaxLength;
     public const string AppThemePreferenceKey = "AppTheme";
@@ -71,13 +59,11 @@ public static class AppConstants
     public const string LightThemeValue = "Light";
     public const string AutoUpdateCheckPreferenceKey = "AutoUpdateCheck";
 
-    // Smart Auto-Framing
     public static bool AutoFramingEnabledByDefault => Settings.AutoFraming.EnabledByDefault;
     public static int AutoFramingCacheTtlDays => Settings.AutoFraming.CacheTtlDays;
     public static int AutoFramingMaxCacheEntries => Settings.AutoFraming.MaxCacheEntries;
     public const string AutoFramingPreferenceKey = "AutoFramingEnabled";
 
-    // Recent-Repeat Prevention
     public static bool DeduplicationEnabledByDefault => Settings.Deduplication.EnabledByDefault;
     public static int DeduplicationRotationWindow => Settings.Deduplication.RecentRotationWindow;
     public static int DeduplicationTimeWindowMinutes => Settings.Deduplication.RecentTimeWindowMinutes;
@@ -85,20 +71,13 @@ public static class AppConstants
     public static int DeduplicationMaxEntriesPerCollection => Settings.Deduplication.MaxEntriesPerCollection;
     public static int DeduplicationHistoryMaxAgeHours => Settings.Deduplication.HistoryMaxAgeHours;
 
-    /// <summary>
-    /// Face detection ships only in the Android build, because wallpaper management itself is
-    /// Android-only. The UI uses this to avoid offering a switch that could not do anything.
-    /// </summary>
 #if ANDROID
     public const bool IsAutoFramingSupported = true;
 #else
     public const bool IsAutoFramingSupported = false;
 #endif
 
-    /// <summary>
-    /// Builds the tunables handed to the detector and the framing math. Kept here so the whole
-    /// feature is driven by one appsettings section instead of constants spread across services.
-    /// </summary>
+    /// <summary>Kept here so auto-framing is driven by one appsettings section, not constants spread across services.</summary>
     public static Services.Imaging.AutoFramingOptions CreateAutoFramingOptions() => new()
     {
         EdgeMarginRatio = Settings.AutoFraming.EdgeMarginRatio,

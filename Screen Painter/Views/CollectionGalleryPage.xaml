@@ -56,8 +56,6 @@
                                        TextColor="{StaticResource DarkPrimaryText}"
                                        IsVisible="{Binding ShowPlaceholder}" />
 
-                                <!-- Per-image framing override marker; nothing else is shown,
-                                     which is what keeps these tiles to the picture alone. -->
                                 <Border Style="{StaticResource CanvasBadge}" HorizontalOptions="End"
                                         VerticalOptions="Start" Margin="8" IsVisible="{Binding HasOverride}"
                                         AutomationProperties.IsInAccessibleTree="True"

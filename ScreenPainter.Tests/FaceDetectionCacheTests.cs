@@ -8,10 +8,8 @@ using Screen_Painter.Services.Imaging;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// Covers the detection cache, which is what makes the feature "learn" an image instead of
-/// re-analysing it on every rotation. The cloud behaviour matters most here: cached wallpaper
-/// files are deleted after each apply and re-downloaded under the same hashed name, so a
-/// path-keyed cache would never hit.
+/// The detection cache that spares re-analysing an image on every rotation. Cloud files are deleted
+/// after each apply and re-downloaded, so the cache must key on image identity rather than path.
 /// </summary>
 public class FaceDetectionCacheTests : IDisposable
 {
@@ -127,8 +125,7 @@ public class FaceDetectionCacheTests : IDisposable
     [Fact]
     public async Task DetectionSurvivesTheCloudDeleteAndRedownloadCycle()
     {
-        // This is the cloud scenario: the cached wallpaper file is deleted after applying, then a
-        // later rotation downloads the same remote image to a brand-new path.
+        // The cloud cycle: the file is deleted after applying and the same image is re-downloaded to a new path.
         var firstDownload = CreateImageFile();
         var detector = new CountingDetector(Faces((0.4, 0.3)));
         var cache = CreateCache();

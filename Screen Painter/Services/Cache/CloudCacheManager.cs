@@ -13,6 +13,10 @@ using Screen_Painter.Services.Storage;
 
 namespace Screen_Painter.Services.Cache;
 
+/// <summary>
+/// Per-collection download cache of cloud images, consumed oldest-first like a queue and refilled
+/// in the background whenever it runs dry or a used image is deleted.
+/// </summary>
 public class CloudCacheManager : ICacheManager
 {
     private readonly IStorageProviderResolver _providerResolver;
@@ -22,20 +26,10 @@ public class CloudCacheManager : ICacheManager
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refillsInProgress = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> RefillLocks = new();
 
-    /// <summary>
-    /// Minimum file size worth analysing for a face. Guards against half-written downloads and
-    /// placeholder files, which would otherwise poison the detection cache with an empty result.
-    /// </summary>
     private const long MinDetectableImageBytes = 4 * 1024;
 
-    /// <summary>
-    /// How many candidates are tried per rotation when looking for one that is not too recent.
-    /// Selection walks the cache oldest-first and downloads draw at random, so a handful of attempts
-    /// is enough to step past the last few rotations without scanning the whole folder.
-    /// </summary>
     private const int MaxRemoteCandidateAttempts = 5;
 
-    /// <summary>How many cached files are examined per rotation before falling back to the oldest.</summary>
     private const int MaxCandidateAttempts = 5;
 
     public CloudCacheManager(
@@ -65,9 +59,8 @@ public class CloudCacheManager : ICacheManager
 
     public async Task PreCacheCollectionAsync(WallpaperCollection collection, int targetCacheCount = 10)
     {
-        // A gallery pre-load and a rotation that found the cache empty can ask for the same
-        // collection at the same time. Without this they write the same files and race each other
-        // over the renames, and one of them dies on a file the other just moved.
+        // A gallery pre-load and an empty-cache rotation can refill the same collection at once and
+        // race over the same renames; serialize them per collection.
         var gate = RefillLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync().ConfigureAwait(false);
         try
@@ -125,9 +118,6 @@ public class CloudCacheManager : ICacheManager
                 });
             }
 
-            // Names the moment the collection runs dry, and says whether a refill was actually
-            // started or one was already in flight. Without it the log could only show rotation
-            // failing later, never the refill that did not happen.
             _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
                 collection.Name, prefillStarted ? "started" : "already in progress");
 
@@ -149,8 +139,7 @@ public class CloudCacheManager : ICacheManager
             return null;
         }
 
-        // Oldest first: the cache is a queue, and stepping past a rejected candidate means moving on
-        // to the next-oldest file rather than hunting for a random one.
+        // The cache is a queue: a rejected candidate steps on to the next-oldest file.
         var ordered = allCachedFiles
             .Select(path => new FileInfo(path))
             .OrderBy(fi => fi.CreationTime)
@@ -162,9 +151,8 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Walks the cache oldest-first and returns the first file the acceptance rule allows. If the
-    /// rule rejects every file, the oldest one is returned anyway — the picture the cache has been
-    /// holding longest is the best available answer, and refusing to rotate would be worse.
+    /// First acceptable file among the oldest few; if all are rejected the oldest is used anyway,
+    /// since refusing to rotate would be worse than an early repeat.
     /// </summary>
     private FileInfo SelectCachedCandidateFile(List<FileInfo> ordered, Func<string, bool> isAcceptable)
     {
@@ -236,8 +224,6 @@ public class CloudCacheManager : ICacheManager
         var cloudFolders = activeFolders.Where(f => f.Type != StorageType.Local).ToList();
         if (!cloudFolders.Any())
         {
-            // Without this the routine returns in silence and the caller never learns that a
-            // collection which looks enabled is configured with nothing that can be downloaded.
             _logger.LogWarning("Cache refill skipped — collection: {Name}, no active cloud folder (folders configured: {Total}, active: {Active})",
                 collection.Name, collection.Folders?.Count ?? 0, activeFolders.Count);
             return;
@@ -265,8 +251,6 @@ public class CloudCacheManager : ICacheManager
                 }
                 else
                 {
-                    // The listing succeeded but produced nothing. Either the folder really is empty
-                    // or the provider swallowed a failure — the provider logs which one it was.
                     _logger.LogWarning("Cache refill — folder {Name} ({Type}) listed 0 images",
                         folder.Name, folder.Type);
                 }
@@ -279,8 +263,6 @@ public class CloudCacheManager : ICacheManager
 
         if (!folderImages.Any())
         {
-            // This is the failure the rotation log cannot show: the refill is asked for pictures,
-            // the folder listing answers with nothing, and the download loop below never runs.
             _logger.LogWarning("Cache refill — collection: {Name}, no image list available for any cloud folder; {Count} download(s) not attempted",
                 collection.Name, count);
             return;
@@ -302,9 +284,8 @@ public class CloudCacheManager : ICacheManager
                 continue;
             }
 
-            // The picture the download lands on has to be one that has not been applied recently,
-            // otherwise the cache refills itself with a picture that should not come back yet — the
-            // cached copy was deleted after the last apply, so the disk alone cannot know that.
+            // Apply the repeat rule at download time too: the last-applied copy was deleted, so the
+            // disk alone can't tell that a picture shouldn't come back yet.
             var chosenId = await SelectRemoteCandidateAsync(collection, identifiers);
             if (string.IsNullOrEmpty(chosenId))
             {
@@ -331,19 +312,15 @@ public class CloudCacheManager : ICacheManager
                 using var stream = await provider.DownloadImageStreamAsync(folder, chosenId);
                 if (stream == null)
                 {
-                    // The provider reported the reason; counting it here keeps the running total
-                    // honest so a silent zero-progress refill can never happen again.
                     failed++;
                     continue;
                 }
 
-                // Written beside the final name and renamed on success. A transfer that died
-                // mid-body used to leave a truncated file that looked exactly like a finished
-                // download; the rename is what makes "the file exists" mean "the file is whole".
+                // Download to .part then rename, so an existing target file is always a complete one.
                 using (var localStream = File.Create(partPath))
                 {
                     await stream.CopyToAsync(localStream);
-                    // Flush before anything reads the file back; MediaPipe must see complete bytes.
+                    // Face detection reads the file right after; it must see complete bytes.
                     await localStream.FlushAsync();
                 }
 
@@ -356,8 +333,6 @@ public class CloudCacheManager : ICacheManager
             catch (Exception ex)
             {
                 failed++;
-                // A transfer that dies mid-body leaves a truncated file behind; it would be served
-                // as a wallpaper later, so drop it rather than keep a half picture.
                 TryDeletePartialDownload(partPath);
                 _logger.LogWarning(ex, "Failed to download image {Id} from the cloud provider", chosenId);
             }
@@ -368,9 +343,8 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// The files in a cache directory that are usable pictures. A half-written download is not a
-    /// picture: counting one made the refill believe the cache was full, and handing one to the
-    /// wallpaper service produced a broken bitmap.
+    /// Only image extensions count, so half-written .part downloads neither fill the cache count
+    /// nor reach the wallpaper service as broken bitmaps.
     /// </summary>
     private static string[] GetCachedImageFiles(string cacheDir)
     {
@@ -392,7 +366,7 @@ public class CloudCacheManager : ICacheManager
         }
         catch (IOException)
         {
-            // Still held open by the failed transfer — the next refill overwrites it.
+            // Still held open by the failed transfer; the next refill overwrites it.
         }
         catch (UnauthorizedAccessException)
         {
@@ -400,10 +374,8 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Draws a remote identifier that has not been applied recently. Draws are random, so a rejected
-    /// identifier is simply not drawn again rather than being excluded from a list; when every draw
-    /// is rejected the picture with the oldest apply wins, and when there is no history at all the
-    /// first draw is used exactly as before.
+    /// A few random draws for an identifier not applied recently; if every draw is rejected the
+    /// least recently applied picture wins.
     /// </summary>
     private async Task<string?> SelectRemoteCandidateAsync(
         WallpaperCollection collection,
@@ -444,16 +416,9 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Analyses a freshly downloaded cloud image for a face while it is still on disk beside its
-    /// remote identifier.
-    ///
-    /// <para>
-    /// This is the only moment the two are available together: the cached file is deleted after a
-    /// successful apply and re-downloaded under the same name later, so the stable detection key
-    /// (the remote identifier) has to be recorded now. Warming here also keeps inference out of the
-    /// apply path, so applying a wallpaper stays instant. Failures are non-fatal — the apply path
-    /// detects lazily on the local file if this produced nothing.
-    /// </para>
+    /// Runs face detection right after download, the only time the file and its remote id are
+    /// together, and keeps inference off the apply path. Tiny files are skipped so a placeholder
+    /// can't cache an empty result; failures are fine since apply detects lazily.
     /// </summary>
     private async Task WarmAutoFramingAsync(string filePath, string remoteIdentifier, WallpaperCollection collection)
     {
@@ -476,9 +441,8 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Keeps the whole cloud cache under the configured limit. Runs after every completed download:
-    /// a download is exactly what can push the cache over the limit, and the removed once-a-minute
-    /// throttle let a download that crossed the limit wait before anything was evicted.
+    /// Evicts oldest files across all collections until under the limit. Runs after every download
+    /// (not throttled) because a download is exactly what crosses the limit.
     /// </summary>
     private void EnforceCacheSizeLimit(string cacheDir)
     {
@@ -511,8 +475,6 @@ public class CloudCacheManager : ICacheManager
             {
                 try
                 {
-                    // Read the size before deleting: the log used to derive "freed" from the final
-                    // total, which reports the space still left under the limit, not what was freed.
                     long size = file.Length;
                     file.Delete();
                     totalSize -= size;
@@ -521,11 +483,11 @@ public class CloudCacheManager : ICacheManager
                 }
                 catch (IOException)
                 {
-                    // File in use or already deleted — skip it this round.
+                    // In use or already gone; skip it this round.
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    // Not ours to delete — keep walking instead of aborting the eviction.
+                    // Keep walking instead of aborting the eviction.
                 }
                 if (totalSize <= AppConstants.MaxCacheSizeBytes)
                     break;

@@ -10,23 +10,19 @@
              BackgroundColor="Black">
 
     <Grid>
-        <!-- Opaque base so the preview always covers the page beneath it completely. -->
         <BoxView Color="Black" />
 
-        <!-- One picture, full bleed. AspectFill is how the wallpaper service covers the screen.
-             The thumbnail is set once and the high-resolution preview layers on top, so no visible
-             image element ever has its Source replaced mid-life. -->
+        <!-- AspectFill matches how the wallpaper service covers the screen. The thumbnail is set once
+             and the high-res preview layers on top, so no visible Image has its Source swapped mid-life. -->
         <Image Source="{Binding CurrentImageSource}" Aspect="AspectFill" IsVisible="{Binding HasImage}"
                AutomationProperties.IsInAccessibleTree="True" SemanticProperties.Description="Wallpaper preview" />
         <Image Source="{Binding PreviewImageSource}" Aspect="AspectFill" IsVisible="{Binding HasPreview}"
                AutomationProperties.IsInAccessibleTree="False" />
 
-        <!-- Top scrim: the clock has to stay readable over a bright photo -->
         <BoxView Style="{StaticResource TopScrim}" IsVisible="{Binding IsChromeVisible}" />
 
-        <!-- Input layer. Gestures are bound here rather than on the root Grid: a layout does not
-             receive taps that land on its Image children, so this transparent fill covers the
-             canvas and owns the swipe/tap behaviour. -->
+        <!-- Gestures live on this transparent fill, not the root Grid: a layout does not receive
+             taps that land on its Image children. -->
         <BoxView Color="Transparent">
             <BoxView.GestureRecognizers>
                 <SwipeGestureRecognizer Direction="Left" Command="{Binding NextCommand}" />
@@ -35,11 +31,10 @@
             </BoxView.GestureRecognizers>
         </BoxView>
 
-        <!-- Floating chrome. InputTransparent + CascadeInputTransparent=False keeps the empty
-             areas tappable for hiding the chrome while the buttons inside still receive taps. -->
+        <!-- InputTransparent + CascadeInputTransparent=False: empty areas pass taps through (to hide
+             the chrome) while the buttons inside still receive them. -->
         <Grid IsVisible="{Binding IsChromeVisible}" InputTransparent="True" CascadeInputTransparent="False">
 
-            <!-- Top bar: close, collection, position -->
             <Grid VerticalOptions="Start" Padding="10,12,16,0" ColumnDefinitions="Auto, *, Auto">
                 <Button Grid.Column="0" Text="&#x2039;" Command="{Binding CloseCommand}"
                         SemanticProperties.Description="Close preview"
@@ -50,13 +45,11 @@
                        VerticalOptions="Center" />
             </Grid>
 
-            <!-- Live lock-screen clock: shows on the canvas exactly as it sits on the lock screen -->
             <VerticalStackLayout VerticalOptions="Start" Margin="0,104,0,0" Spacing="0" HorizontalOptions="Center">
                 <Label Text="{Binding ClockTime}" Style="{StaticResource ClockTime}" />
                 <Label Text="{Binding ClockDate}" Style="{StaticResource ClockDate}" />
             </VerticalStackLayout>
 
-            <!-- Glassmorphic floating action dock -->
             <Border Style="{StaticResource GlassDock}" HorizontalOptions="Center" VerticalOptions="End"
                     Margin="0,0,0,30" Padding="10,8">
                 <HorizontalStackLayout Spacing="6">

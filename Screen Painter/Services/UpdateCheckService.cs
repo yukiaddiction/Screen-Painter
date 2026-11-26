@@ -66,24 +66,18 @@ public class UpdateCheckService : IUpdateCheckService
             var latestVersion = ExtractNumericVersion(latestTag);
             var currentVersion = ExtractNumericVersion(Microsoft.Maui.ApplicationModel.AppInfo.Current.VersionString);
 
-            // The GitHub /releases/latest endpoint automatically excludes drafts and
-            // pre-releases, so we don't need to filter those fields here.
+            // /releases/latest already excludes drafts and pre-releases.
 
             bool updateAvailable = false;
 
             if (latestVersion == null || currentVersion == null)
             {
-                // Either version string cannot be parsed reliably:
-                //  - currentVersion == null  → dev / sideloaded build with a non-standard
-                //    version; never suggest an update (dev phone always appears "latest").
-                //  - latestVersion == null   → GitHub tag is malformed; skip.
+                // Unparseable local version (dev/sideloaded build) or malformed tag: never prompt.
                 updateAvailable = false;
             }
             else
             {
-                // Only suggest an update if the remote version is strictly greater.
-                // When the local dev build has a higher version (common during active
-                // development), this correctly returns false.
+                // Strictly greater, so a dev build ahead of the latest release isn't prompted.
                 updateAvailable = latestVersion > currentVersion;
             }
 
@@ -102,25 +96,15 @@ public class UpdateCheckService : IUpdateCheckService
     }
 
     /// <summary>
-    /// Extracts a clean <see cref="Version"/> from a tag or display-version string,
-    /// stripping prefixes like "v" and suffixes like "-beta", "-dev", "+build", etc.
-    /// Returns null if the result cannot be parsed into a valid Version, which acts as
-    /// a safe-guard: unparseable versions (common with dev/sideloaded builds) never
-    /// trigger a false-positive update notification.
+    /// Pulls the numeric version out of a tag, ignoring "v" prefixes and "-beta"/"+build" suffixes.
+    /// Null when unparseable, so odd dev/sideloaded versions never produce a false update prompt.
     /// </summary>
     private static Version? ExtractNumericVersion(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return null;
 
-        // Match the first valid version-like segment: digits and dots, optionally
-        // followed by a pre-release suffix or build metadata (which we discard).
-        // Examples matched:
-        //   "v1.2.3"         → "1.2.3"
-        //   "1.1.6-beta.2"   → "1.1.6"
-        //   "1.1.6+dev123"   → "1.1.6"
-        //   "1.1.6.10"       → "1.1.6.10"
-        //   "v1.0"           → "1.0.0" (TryParse normalises to 1.0.0.0)
+        // First run of 2-4 dot-separated numbers: "v1.2.3" -> "1.2.3", "1.1.6-beta.2" -> "1.1.6", "1.1.6.10" -> "1.1.6.10".
         var match = Regex.Match(raw, @"(\d+(?:\.\d+){1,3})");
         if (!match.Success)
             return null;

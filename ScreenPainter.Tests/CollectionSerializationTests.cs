@@ -76,7 +76,7 @@ public class CollectionSerializationTests
     [Fact]
     public void LegacyJson_WithTriggerButNoNewFlags_MigratesOnDemand()
     {
-        // Simulates a pre-dual-trigger collections.json entry.
+        // A collections.json entry from before the separate per-trigger flags existed.
         const string legacyJson = """
         {
             "id": "old-1",
@@ -91,7 +91,6 @@ public class CollectionSerializationTests
         var restored = JsonSerializer.Deserialize<WallpaperCollection>(legacyJson);
         Assert.NotNull(restored);
 
-        // Before migration the new flags default to false.
         Assert.False(restored!.IsTimerEnabled);
         Assert.False(restored.IsScreenAwakeEnabled);
         Assert.Equal(OnVisibleMode.None, restored.OnVisibleMode);
@@ -99,7 +98,6 @@ public class CollectionSerializationTests
 
         restored.MigrateTriggerIfNeeded();
 
-        // trigger=1 => ScreenAwake
         Assert.Equal(TriggerType.ScreenAwake, restored.Trigger);
         Assert.True(restored.IsScreenAwakeEnabled);
         Assert.False(restored.IsTimerEnabled);
@@ -109,8 +107,7 @@ public class CollectionSerializationTests
     [Fact]
     public void FolderSource_TransientAccessFlag_IsNotSerialized()
     {
-        // The re-pick flag is derived from PathOrUrl on load; persisting it would freeze a stale
-        // migration state into collections.json.
+        // The flag is derived from PathOrUrl on load; persisting it would freeze a stale state on disk.
         var folder = new FolderSource
         {
             Name = "Pics",

@@ -18,15 +18,9 @@ using Screen_Painter.Services.Wallpaper;
 namespace Screen_Painter.ViewModels;
 
 /// <summary>
-/// Full-screen picture preview: one picture at a time, swiped from the gallery's live list, with a
-/// lock-screen clock overlay and a floating action dock.
+/// Full-screen preview that swipes over the gallery's own live collection (passed via Shell query),
+/// so no second folder scan or pagination is needed.
 /// </summary>
-/// <remarks>
-/// The gallery hands its own <see cref="ObservableCollection{T}"/> over through Shell query
-/// parameters, so swiping browses exactly the pictures the user was already scrolling  Eno second
-/// folder scan, no second pagination. High-resolution preview files are resolved through the
-/// existing thumbnail service, one at a time around the current position.
-/// </remarks>
 public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
 {
     private readonly ICollectionScheduler _scheduler;
@@ -82,11 +76,6 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
 
     public bool HasImage => !string.IsNullOrEmpty(_currentImageSource);
 
-    /// <summary>
-    /// High-resolution preview drawn over the gallery thumbnail. It is kept in its own property so
-    /// the visible image element never has its Source swapped mid-life (which repaints badly on
-    /// some platforms): the thumbnail is set once and the preview is layered on top when ready.
-    /// </summary>
     public string? PreviewImageSource
     {
         get => _previewImageSource;
@@ -116,7 +105,6 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
     }
     private string _collectionName = string.Empty;
 
-    /// <summary>Live lock-screen clock, refreshed once a second while the page is visible.</summary>
     public string ClockTime
     {
         get => _clockTime;
@@ -138,11 +126,6 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
     }
     private bool _isChromeVisible = true;
 
-    /// <summary>
-    /// Only a local folder's identifier is a file the wallpaper service can read. A cloud
-    /// identifier is a remote id, and applying the cached preview instead would silently apply a
-    /// downscaled copy, so the apply action is hidden rather than faked.
-    /// </summary>
     public bool CanApplyDirectly
     {
         get => _canApplyDirectly;
@@ -174,7 +157,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         _initialized = false;
     }
 
-    /// <summary>Called by the page when it appears; safe to call more than once.</summary>
+    /// <summary>Runs once per set of query attributes, however often the page appears.</summary>
     public async Task InitializeAsync()
     {
         if (_initialized)
@@ -235,6 +218,11 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         CounterText = _items.Count == 0 ? string.Empty : $"{_index + 1} / {_items.Count}";
     }
 
+    /// <summary>
+    /// Shows the gallery thumbnail at once, then layers the high-res preview on top via a separate
+    /// property so the visible image's Source is never swapped. Cloud items can't be applied directly
+    /// because only a downscaled cached copy exists locally.
+    /// </summary>
     private async Task LoadCurrentAsync()
     {
         var item = CurrentItem;
@@ -249,7 +237,6 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         var folder = _collection.Folders?.FirstOrDefault(f => string.Equals(f.Id, item.FolderId, StringComparison.OrdinalIgnoreCase));
         CanApplyDirectly = folder?.Type == StorageType.Local;
 
-        // The gallery thumbnail paints immediately; the high-resolution preview then layers on top.
         CurrentImageSource = item.ThumbnailPath;
         PreviewImageSource = null;
 
@@ -272,14 +259,12 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
                 await MainThread.InvokeOnMainThreadAsync(() => PreviewImageSource = path);
             }
 
-            // Warm the two neighbours so the next swipe is instant. Deliberately not awaited: waiting
-            // here made a swipe queue behind the previous picture's preload, so a quick second swipe
-            // arrived while the command was still running and was dropped.
+            // Not awaited: a quick second swipe would otherwise queue behind this preload and be dropped.
             _ = PreloadNeighboursAsync(token);
         }
         catch (OperationCanceledException)
         {
-            // Swiped away  Eexpected.
+            // Swiped away.
         }
         catch (Exception ex)
         {
@@ -300,10 +285,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         return _thumbnailService.GetOrCreatePreviewAsync(folder, item.Identifier, token);
     }
 
-    /// <summary>
-    /// Runs the neighbour warm-up without a caller waiting on it. Exceptions are observed here because
-    /// nothing else holds the task: an unobserved cancellation would otherwise surface as a crash.
-    /// </summary>
+    /// <summary>Fire-and-forget neighbour warm-up; observes its own exceptions since nothing awaits it.</summary>
     private async Task PreloadNeighboursAsync(CancellationToken token)
     {
         try
@@ -312,7 +294,7 @@ public class ImageViewerViewModel : BaseViewModel, IQueryAttributable
         }
         catch (OperationCanceledException)
         {
-            // Swiped away — expected.
+            // Swiped away.
         }
         catch (Exception ex)
         {

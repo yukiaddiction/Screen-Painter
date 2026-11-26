@@ -3,6 +3,7 @@ using Microsoft.Maui.Controls;
 
 namespace Screen_Painter.Behaviors;
 
+/// <summary>Loading shimmer: sweeps the element across its parent, restarting whenever either is resized.</summary>
 public class ShimmerBehavior : Behavior<VisualElement>
 {
     private const string AnimationName = "ScreenPainterShimmerSweep";
@@ -25,9 +26,7 @@ public class ShimmerBehavior : Behavior<VisualElement>
     protected override void OnDetachingFrom(VisualElement bindable)
     {
         bindable.SizeChanged -= OnSizeChanged;
-        // Unsubscribe from the exact parent instance we subscribed to at attach time.
-        // Subscribing to whatever parent is present at detach time leaks the original
-        // parent's subscription if the element was reparented in between.
+        // Use the parent captured at attach time; the current one may differ after reparenting.
         if (_attachedParent != null)
             _attachedParent.SizeChanged -= OnSizeChanged;
         _attachedParent = null;
@@ -53,6 +52,7 @@ public class ShimmerBehavior : Behavior<VisualElement>
 
         element.AbortAnimation(AnimationName);
 
+        // Start and end fully outside the container so the stripe enters and leaves cleanly.
         double start = -stripeWidth;
         double end = containerWidth + stripeWidth;
         element.TranslationX = start;

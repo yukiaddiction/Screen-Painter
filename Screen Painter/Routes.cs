@@ -3,22 +3,16 @@ using System;
 namespace Screen_Painter;
 
 /// <summary>
-/// The route strings the app navigates to. The framing editor was opened from three call sites
-/// with the same query-string construction copied into each; building it in one place keeps the
-/// parameter names and escaping identical.
+/// Builds route strings in one place so every call site uses the same query parameter names and escaping.
 /// </summary>
 public static class Routes
 {
     private const string ImageEditorRoute = "ImageEditorPage";
 
-    /// <summary>Opens the framing editor for a collection with no specific picture selected.</summary>
     public static string ImageEditor(string collectionId)
         => $"{ImageEditorRoute}?collectionId={Uri.EscapeDataString(collectionId)}";
 
-    /// <summary>
-    /// Opens the framing editor for one picture inside a collection. <paramref name="previewPath"/>
-    /// is optional because a cloud picture may not have a thumbnail cache entry yet.
-    /// </summary>
+    /// <summary><paramref name="previewPath"/> is optional because a cloud picture may not be cached as a thumbnail yet.</summary>
     public static string ImageEditor(
         string collectionId,
         string imageKey,

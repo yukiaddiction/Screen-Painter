@@ -3,8 +3,8 @@ using Screen_Painter.Services.Storage;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// An OAuth bearer token is a password. These tests pin the rule that decides which host may
-/// receive it: the account's own origin, and nothing a remote listing happens to name.
+/// Which hosts may receive the OAuth bearer token: only the account's own origin, never a host that a
+/// remote listing happens to name.
 /// </summary>
 public class OAuthHostPolicyTests
 {
@@ -27,7 +27,7 @@ public class OAuthHostPolicyTests
     [Fact]
     public void ImageOnAForeignHost_IsRefused()
     {
-        // The regression: this URL used to receive the bearer token.
+        // Regression: a listing-supplied URL like this used to receive the bearer token.
         Assert.False(OAuthHostPolicy.IsAllowed(Allowed, "https://attacker.example/collect.jpg"));
         Assert.False(OAuthHostPolicy.IsAllowed(Allowed, "http://attacker.example/collect.jpg"));
     }
@@ -47,7 +47,6 @@ public class OAuthHostPolicyTests
     [Fact]
     public void PlainHttpOnANonLoopbackHost_IsNotAnAllowedOrigin()
     {
-        // A token must never travel in the clear across a network.
         Assert.Null(OAuthHostPolicy.GetAllowedOrigin("http://api.example.com/v1/files"));
     }
 

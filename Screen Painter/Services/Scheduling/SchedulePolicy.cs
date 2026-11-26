@@ -3,25 +3,18 @@ using System.Collections.Generic;
 
 namespace Screen_Painter.Services.Scheduling;
 
-/// <summary>
-/// Pure, platform-agnostic scheduling rules. No MAUI / Android dependencies so the logic
-/// can be unit-tested deterministically.
-/// </summary>
+/// <summary>Scheduling rules kept free of MAUI/Android so they can be unit-tested.</summary>
 public static class SchedulePolicy
 {
-    /// <summary>
-    /// Returns true when <paramref name="current"/> falls inside the [start, end] window.
-    /// Supports overnight windows that wrap past midnight (e.g. 22:00–06:00).
-    /// </summary>
+    /// <summary>Inclusive [start, end]; when start > end the window wraps past midnight (e.g. 22:00-06:00).</summary>
     public static bool IsTimeWithinSchedule(TimeSpan current, TimeSpan start, TimeSpan end)
     {
         return start <= end ? current >= start && current <= end : current >= start || current <= end;
     }
 
     /// <summary>
-    /// Returns true when a collection's schedule is active at <paramref name="localNow"/>. Selected
-    /// days are the days the window starts on, so a 22:00–06:00 Monday window still runs at 03:00 on
-    /// Tuesday. A disabled schedule is always active and an empty day list means every day.
+    /// Selected days are the days the window starts on, so a 22:00-06:00 Monday window still runs at
+    /// 03:00 Tuesday. A disabled schedule is always active; an empty day list means every day.
     /// </summary>
     public static bool IsWithinSchedule(
         bool isScheduleEnabled,
@@ -39,7 +32,7 @@ public static class SchedulePolicy
         if (start <= end)
             return time >= start && time <= end && (everyDay || days!.Contains(localNow.DayOfWeek));
 
-        // Overnight window: the evening half belongs to today, the small-hours half to last night.
+        // Overnight window: the evening half belongs to today, the small hours to yesterday's window.
         if (time >= start)
             return everyDay || days!.Contains(localNow.DayOfWeek);
 
@@ -49,12 +42,10 @@ public static class SchedulePolicy
         return false;
     }
 
+    // +6 mod 7 is -1 without going negative: Sunday (0) wraps to Saturday (6).
     private static DayOfWeek PreviousDay(DayOfWeek day) => (DayOfWeek)(((int)day + 6) % 7);
 
-    /// <summary>
-    /// Returns true when the timer interval has elapsed since <paramref name="last"/>,
-    /// or when there is no prior rotation. Interval is clamped to a minimum of 1 minute.
-    /// </summary>
+    /// <summary>True when never rotated; intervals below 1 minute are treated as 1.</summary>
     public static bool ShouldRotateTimer(DateTime? last, int intervalMinutes, DateTime now)
     {
         if (last is null)

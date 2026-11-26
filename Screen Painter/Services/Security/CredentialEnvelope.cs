@@ -6,19 +6,9 @@ using System.Text;
 namespace Screen_Painter.Services.Security;
 
 /// <summary>
-/// The AES-CBC plus HMAC-SHA256 envelope that protects stored credentials.
-///
-/// <para>Layout: <c>base64(iv(16) || mac(32) || ciphertext)</c> with a version prefix.</para>
-///
-/// <para>
-/// SP1 derived nothing: the master key was used directly as the AES key <b>and</b> as the HMAC key,
-/// so the two primitives shared one secret and the IV was not authenticated at all. SP2 derives two
-/// independent subkeys from the master with HKDF and authenticates the IV together with the
-/// ciphertext. Existing SP1 envelopes stay readable so saved accounts keep working; every new write
-/// is SP2.
-/// </para>
-///
-/// <para>Pure BCL, so it compile-links into the unit-test assembly.</para>
+/// AES-CBC + HMAC-SHA256 credential envelope: prefix + <c>base64(iv(16) || mac(32) || ciphertext)</c>.
+/// SP2 (all new writes) uses HKDF-derived separate AES/MAC keys and authenticates the IV; legacy SP1
+/// reused the master key for both and left the IV unauthenticated, and is only still read.
 /// </summary>
 public static class CredentialEnvelope
 {
@@ -32,7 +22,6 @@ public static class CredentialEnvelope
     private static readonly byte[] EncryptionInfo = Encoding.UTF8.GetBytes("ScreenPainter:enc");
     private static readonly byte[] MacInfo = Encoding.UTF8.GetBytes("ScreenPainter:mac");
 
-    /// <summary>True when the value is an envelope of either version.</summary>
     public static bool IsEnvelope(string? value)
         => value != null
            && (value.StartsWith(PrefixV1, StringComparison.Ordinal) || value.StartsWith(PrefixV2, StringComparison.Ordinal));
@@ -43,7 +32,6 @@ public static class CredentialEnvelope
     public static byte[] DeriveMacKey(byte[] masterKey)
         => HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, KeyLength, info: MacInfo);
 
-    /// <summary>Encrypts into a current-version (SP2) envelope.</summary>
     public static string Encrypt(byte[] masterKey, string plainText)
     {
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
@@ -58,10 +46,7 @@ public static class CredentialEnvelope
         return PrefixV2 + Convert.ToBase64String(envelope.ToArray());
     }
 
-    /// <summary>
-    /// Decrypts an SP1 or SP2 envelope. Returns null for anything malformed, for a failed MAC, or
-    /// for a value that is not an envelope at all.
-    /// </summary>
+    /// <summary>Null for anything malformed, a failed MAC, or a non-envelope value.</summary>
     public static string? Decrypt(byte[] masterKey, string? envelope)
     {
         if (masterKey == null || masterKey.Length == 0 || string.IsNullOrEmpty(envelope))
@@ -87,10 +72,7 @@ public static class CredentialEnvelope
         return OpenAes(DeriveEncryptionKey(masterKey), iv, cipherBytes);
     }
 
-    /// <summary>
-    /// SP1: master key used directly for both primitives, MAC over the ciphertext only. Kept only so
-    /// credentials saved by earlier versions remain readable.
-    /// </summary>
+    /// <summary>Kept only so credentials saved by earlier versions stay readable.</summary>
     private static string? DecryptV1(byte[] masterKey, string base64)
     {
         if (!TrySplit(base64, out var iv, out var mac, out var cipherBytes))
@@ -135,8 +117,7 @@ public static class CredentialEnvelope
 
     private static byte[] ComputeMac(byte[] macKey, byte[] iv, byte[] cipherBytes)
     {
-        // The IV is authenticated with the ciphertext: an attacker who rewrites it must not be able
-        // to steer the first plaintext block while the MAC still verifies.
+        // MAC covers the IV too, so a rewritten IV can't steer the first plaintext block undetected.
         var authenticated = new byte[iv.Length + cipherBytes.Length];
         Buffer.BlockCopy(iv, 0, authenticated, 0, iv.Length);
         Buffer.BlockCopy(cipherBytes, 0, authenticated, iv.Length, cipherBytes.Length);

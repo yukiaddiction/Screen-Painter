@@ -25,9 +25,8 @@ public class SecureStorageService : ISecureStorageService
         if (string.IsNullOrEmpty(plainText))
             return string.Empty;
 
-        // SecureStorageUnavailableException is deliberately not caught here. Returning an empty
-        // envelope would tell the caller "saved" while the credential had been dropped, and the
-        // user would only discover it later as an authentication failure.
+        // SecureStorageUnavailableException is left to propagate: an empty envelope would look
+        // "saved" and only surface later as an authentication failure.
         var encKey = await _keyStore.GetEncryptionKeyAsync();
         return CredentialEnvelope.Encrypt(encKey, plainText);
     }
@@ -37,7 +36,6 @@ public class SecureStorageService : ISecureStorageService
         if (string.IsNullOrEmpty(keyOrCipher))
             return null;
 
-        // New format: a self-describing ciphertext envelope (SP1 legacy or SP2 current).
         if (CredentialEnvelope.IsEnvelope(keyOrCipher))
         {
             byte[] encKey;
@@ -47,8 +45,7 @@ public class SecureStorageService : ISecureStorageService
             }
             catch (SecureStorageUnavailableException ex)
             {
-                // Every caller already treats null as "no stored credential", so the operation
-                // fails as unauthenticated instead of crashing — and nothing is overwritten.
+                // Callers treat null as "no credential": fails as unauthenticated, nothing overwritten.
                 _logger.LogError(ex, "Cannot decrypt credential envelope — secure storage is unavailable");
                 return null;
             }
@@ -64,9 +61,7 @@ public class SecureStorageService : ISecureStorageService
             }
         }
 
-        // Legacy format: a GUID key that points to a plaintext value already
-        // stored in platform SecureStorage by older app versions. Return it so
-        // existing accounts keep working; new writes use the envelope format.
+        // Legacy: older versions stored a GUID key pointing at a plaintext value in platform SecureStorage.
         try
         {
             var legacy = await _storage.GetAsync(keyOrCipher);
@@ -85,8 +80,7 @@ public class SecureStorageService : ISecureStorageService
     {
         try
         {
-            // Only legacy GUID entries live in SecureStorage; envelopes are stored
-            // in the account JSON itself and need no platform cleanup.
+            // Envelopes live in the account JSON; only legacy GUID entries need platform cleanup.
             if (!string.IsNullOrEmpty(key) && !CredentialEnvelope.IsEnvelope(key))
                 _storage.Remove(key);
         }
@@ -98,11 +92,7 @@ public class SecureStorageService : ISecureStorageService
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// AES-256-CBC with Encrypt-then-MAC (HMAC-SHA256). Layout:
-    /// iv(16) || mac(32) || ciphertext, base64-encoded. Universally supported
-    /// on all .NET platforms and Android API levels.
-    /// </summary>
+    /// <summary>Unused; superseded by <see cref="CredentialEnvelope"/>. Same key for AES and HMAC, IV not authenticated.</summary>
     private static string EncryptEnvelope(byte[] key, string plainText)
     {
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
@@ -137,6 +127,7 @@ public class SecureStorageService : ISecureStorageService
 
     private static string? DecryptEnvelope(byte[] key, string envelopeBase64)
     {
+        // Layout iv(16) || mac(32) || ciphertext, so the ciphertext starts at byte 48.
         var combined = Convert.FromBase64String(envelopeBase64);
         if (combined.Length <= 48)
             return null;

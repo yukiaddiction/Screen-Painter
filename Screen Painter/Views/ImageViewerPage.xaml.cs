@@ -24,7 +24,7 @@ public partial class ImageViewerPage : ContentPage
         {
             await _viewModel.InitializeAsync();
 
-            // The clock belongs to the page, so it can never outlive the view it ticks.
+            // Owned by the page rather than the view model so it can never outlive the view it ticks.
             _clock = Dispatcher.CreateTimer();
             _clock.Interval = TimeSpan.FromSeconds(1);
             _clock.Tick += OnClockTick;

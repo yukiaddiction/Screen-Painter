@@ -6,6 +6,10 @@ using System.Windows.Input;
 
 namespace Screen_Painter.ViewModels;
 
+/// <summary>
+/// Shared change notification and busy state. IsRefreshing is kept separate from IsBusy because a
+/// RefreshView re-runs its command whenever IsRefreshing turns true.
+/// </summary>
 public abstract class BaseViewModel : INotifyPropertyChanged
 {
     private bool _isBusy;
@@ -18,11 +22,6 @@ public abstract class BaseViewModel : INotifyPropertyChanged
         set => SetProperty(ref _isBusy, value);
     }
 
-    /// <summary>
-    /// Owns the pull-to-refresh spinner only. A <c>RefreshView</c> runs its command whenever its
-    /// IsRefreshing binding turns true, so binding it to <see cref="IsBusy"/> meant every unrelated
-    /// operation that set IsBusy reloaded the whole list underneath itself.
-    /// </summary>
     public bool IsRefreshing
     {
         get => _isRefreshing;
@@ -66,10 +65,8 @@ public abstract class BaseViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Runs one user-initiated operation with the busy flag raised. Every view model repeated the
-    /// same <c>IsBusy = true; try … catch … finally IsBusy = false</c> block, and a missing finally
-    /// left the screen permanently busy. The error policy stays at the call site because each
-    /// operation reports differently (dialog, status line, debug log).
+    /// Runs an operation with IsBusy raised and always cleared. Error handling is left to the
+    /// caller because each screen reports failures differently.
     /// </summary>
     protected async Task RunBusyAsync(Func<Task> operation, Func<Exception, Task> onError)
     {
@@ -90,10 +87,8 @@ public abstract class BaseViewModel : INotifyPropertyChanged
 }
 
 /// <summary>
-/// Async command that observes the returned Task. MAUI's built-in <see cref="Command"/>
-/// treats <c>async () => await ...</c> as <c>async void</c> and does NOT observe the task,
-/// so any exception inside the handler becomes an unhandled async exception that crashes
-/// the app. This command awaits the task, logs failures, and surfaces a user alert.
+/// Async command that awaits its task. MAUI's <c>Command</c> runs async lambdas as async void, so
+/// a thrown exception crashes the app; here it is logged and shown as an alert instead.
 /// </summary>
 public class AsyncCommand : ICommand
 {
@@ -137,9 +132,7 @@ public class AsyncCommand : ICommand
     }
 
     /// <summary>
-    /// Publishes the running state to bound controls. Without this the button's CanExecute was
-    /// only re-queried after some unrelated property changed, so a command that was executing
-    /// still looked tappable and could be tapped again.
+    /// Raises CanExecuteChanged so bound buttons disable while running and can't be double-tapped.
     /// </summary>
     private void SetExecuting(bool isExecuting)
     {
@@ -152,9 +145,7 @@ public class AsyncCommand : ICommand
 }
 
 /// <summary>
-/// Parameterized variant of <see cref="AsyncCommand"/> that strongly types the command
-/// parameter (e.g. the item tapped in a list). Exceptions are caught, logged, and shown
-/// to the user instead of crashing the app.
+/// Typed-parameter variant of <see cref="AsyncCommand"/>; a parameter of the wrong type arrives as default.
 /// </summary>
 public class AsyncCommand<T> : ICommand
 {
@@ -191,9 +182,6 @@ public class AsyncCommand<T> : ICommand
         }
     }
 
-    /// <summary>
-    /// Publishes the running state to bound controls; see <see cref="AsyncCommand"/>.
-    /// </summary>
     private void SetExecuting(bool isExecuting)
     {
         if (_isExecuting == isExecuting)

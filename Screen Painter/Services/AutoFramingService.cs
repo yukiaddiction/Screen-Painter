@@ -8,10 +8,7 @@ namespace Screen_Painter.Services;
 
 public interface IAutoFramingService
 {
-    /// <summary>
-    /// Returns the framing configuration to apply. When smart auto-framing is off, unavailable or
-    /// finds no face, this is <paramref name="config"/> unchanged.
-    /// </summary>
+    /// <summary>Returns <paramref name="config"/> unchanged whenever auto-framing is off, unavailable or finds no face.</summary>
     Task<ImageFramingConfig> ResolveAsync(
         WallpaperCollection collection,
         string? imagePath,
@@ -20,14 +17,8 @@ public interface IAutoFramingService
 }
 
 /// <summary>
-/// Decides whether a wallpaper should be auto-framed and, if so, completes the config with
-/// face-aware placement for the device's real wallpaper surface.
-///
-/// <para>
-/// Every failure path returns the incoming configuration untouched, so enabling this feature can
-/// never prevent a wallpaper from being applied. Manual per-image overrides always win: they
-/// arrive as <c>config</c> and auto-framing only layers placement on top of them.
-/// </para>
+/// Adds face-aware placement for the real wallpaper surface on top of the incoming config (so manual
+/// overrides still win). Every failure returns the config untouched, so this can never block an apply.
 /// </summary>
 public class AutoFramingService : IAutoFramingService
 {
@@ -65,32 +56,20 @@ public class AutoFramingService : IAutoFramingService
         if (string.IsNullOrEmpty(imagePath))
             return config;
 
-        // Cloud images are popped from the cache directory and re-downloaded under the same name,
-        // so the remote identifier is the only key that survives an apply. Fall back to the path
-        // for local files, where the path is itself the stable identity.
-        // The caller's key is not authoritative: a null key used to fall back to the raw path, which
-        // is not the identity the rest of the app uses. Cloud pictures are deleted from the cache
-        // after every apply and re-downloaded later, so a path-keyed detection never comes back as a
-        // hit. ImageIdentity is the single derivation the repeat history and the detection cache
-        // already agree on; use it here instead of letting each call site invent a key.
+        // Never key on the raw path: cloud files are deleted after apply and re-downloaded, so a
+        // path-keyed detection would never hit again. ImageIdentity is the app-wide identity.
         var key = string.IsNullOrEmpty(detectionKey)
             ? ImageIdentity.FromFilePath(imagePath)
             : detectionKey;
 
-        // Resolved outside the try: a missing display must not be mistaken for a detection fault.
+        // Outside the try so a missing display isn't logged as a detection fault.
         var surface = WallpaperSurfaceSize.NormalizeToPortrait(
             DeviceDisplaySize.width, DeviceDisplaySize.height);
 
         if (surface.width <= 0 || surface.height <= 0)
             return config;
 
-        // The cheap gate in front of the detector. A picture that is already the phone's size or
-        // shape needs no analysis: the plain fill crop is already the right answer, and the crop
-        // auto-framing could offer on top of it would be spent picture. Deciding this from the file
-        // header alone keeps the detector out of the common case entirely.
-        //
-        // A picture whose dimensions cannot be read falls through to detection, which is always
-        // safe — this gate only ever skips work, it never decides placement.
+        // Header-only check that keeps the detector out of the common already-phone-shaped case.
         if (await ShouldKeepUnframedAsync(imagePath, surface).ConfigureAwait(false))
             return config;
 
@@ -130,8 +109,7 @@ public class AutoFramingService : IAutoFramingService
         }
         catch (Exception ex)
         {
-            // Belt and braces: GetOrDetectAsync already contains its failures, but a wallpaper must
-            // still be applied even if this layer misbehaves.
+            // Belt and braces: the wallpaper must still be applied even if this layer misbehaves.
             _logger.LogWarning(ex, "Auto-framing failed for {File}, falling back to manual framing",
                 System.IO.Path.GetFileName(imagePath));
             return config;
@@ -139,16 +117,8 @@ public class AutoFramingService : IAutoFramingService
     }
 
     /// <summary>
-    /// True when the picture is already the phone's own size or shape, so it should be applied
-    /// exactly as it is. Reads only the file header — no decode, no inference — and reports
-    /// <c>false</c> whenever the dimensions cannot be established, so an unreadable file is
-    /// analysed rather than silently left alone.
-    ///
-    /// <para>
-    /// The header read is file I/O, and this runs before the first await on an apply the user
-    /// started from the UI, so it is pushed onto a worker thread: reading a large image header on
-    /// the UI thread was one of the stalls the apply path had.
-    /// </para>
+    /// True when the picture already suits the surface. Unknown dimensions return <c>false</c> so the
+    /// picture is analysed; the header read runs on a worker because this precedes the first await of a UI apply.
     /// </summary>
     private async Task<bool> ShouldKeepUnframedAsync(string imagePath, (int width, int height) surface)
     {
@@ -181,11 +151,6 @@ public class AutoFramingService : IAutoFramingService
         }
     }
 
-    /// <summary>
-    /// The device's wallpaper surface, in natural portrait orientation. Read once per apply;
-    /// wrapped so a missing display (receivers, services, non-interactive contexts) falls back to
-    /// the appsettings dimensions instead of throwing.
-    /// </summary>
     private static (int width, int height) DeviceDisplaySize
     {
         get
@@ -204,7 +169,7 @@ public class AutoFramingService : IAutoFramingService
             }
             catch
             {
-                // Intentional: the appsettings fallback keeps the math sane off-screen.
+                // No display in receivers/services; the appsettings fallback keeps the math sane.
             }
 
             return (width, height);

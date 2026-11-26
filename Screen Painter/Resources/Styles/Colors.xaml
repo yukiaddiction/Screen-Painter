@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
 
-    <!-- Note: For Android please see also Platforms\Android\Resources\values\colors.xml -->
+    <!-- Keep in sync with Platforms\Android\Resources\values\colors.xml for Android. -->
 
     <Color x:Key="Primary">#512BD4</Color>
     <Color x:Key="PrimaryDark">#ac99ea</Color>
@@ -43,43 +43,34 @@
     <SolidColorBrush x:Key="Gray900Brush" Color="{StaticResource Gray900}"/>
     <SolidColorBrush x:Key="Gray950Brush" Color="{StaticResource Gray950}"/>
 
-    <!-- Theme Palette Colors (Customized from Pictures) -->
-    <!-- Light Mode (first picture) -->
     <Color x:Key="LightPageBg">#FFFFFF</Color>
     <Color x:Key="LightCardBg">#E0F7F4</Color>
     <Color x:Key="LightBorder">#83E8DD</Color>
     <Color x:Key="LightPrimaryText">#1A3E39</Color>
-    <!-- Hint/secondary text: darkened from #44998E (3.4:1) to clear WCAG AA (4.5:1) on both
-         the page background and the tinted card background. -->
+    <!-- Darkened from #44998E (3.4:1) to clear WCAG AA 4.5:1 on page and card backgrounds. -->
     <Color x:Key="LightSecondaryText">#2B786D</Color>
     <Color x:Key="LightAccent">#5AC3B6</Color>
-    <!-- Text/glyph colour for accent-filled surfaces (#5AC3B6): 6.6:1, where white was 2.1:1. -->
+    <!-- On accent-filled surfaces: 6.6:1 where white was 2.1:1. -->
     <Color x:Key="LightOnAccent">#12312C</Color>
 
-    <!-- Dark Mode (second picture) -->
     <Color x:Key="DarkPageBg">#112522</Color>
     <Color x:Key="DarkCardBg">#223A36</Color>
     <Color x:Key="DarkBorder">#33504C</Color>
     <Color x:Key="DarkPrimaryText">#D8E5E2</Color>
-    <!-- Hint/secondary text: lightened from #688681 (4.0:1) to clear WCAG AA (4.5:1) on both
-         the page background and the tinted card background. -->
+    <!-- Lightened from #688681 (4.0:1) to clear WCAG AA 4.5:1 on page and card backgrounds. -->
     <Color x:Key="DarkSecondaryText">#8AA9A2</Color>
     <Color x:Key="DarkAccent">#486863</Color>
 
-    <!-- Status & destructive accents (battery state, delete buttons). Mapped in XAML, never
-         assigned from code, so a status colour always follows the active theme. -->
+    <!-- Status colours are mapped in XAML, never assigned from code, so they follow the active theme. -->
     <Color x:Key="LightSuccessText">#1B6B4F</Color>
     <Color x:Key="LightWarningText">#8A5A00</Color>
     <Color x:Key="DarkSuccessText">#6FD3A6</Color>
     <Color x:Key="DarkWarningText">#F0C36A</Color>
-    <!-- Destructive button fill (white label on it): #B8515F keeps the original hue but clears
-         WCAG AA at 4.8:1, where the raw #CF6679 was 3.6:1. -->
+    <!-- Carries a white label: #B8515F clears WCAG AA at 4.8:1 where the original #CF6679 was 3.6:1. -->
     <Color x:Key="Danger">#B8515F</Color>
 
-    <!-- Browse canvas & floating chrome -->
-    <!-- These are painted over photographs, so they carry their own alpha instead of -->
-    <!-- following the theme: a dark scrim and white text stay legible on any picture, -->
-    <!-- and an always-dark gallery canvas is the intended look in both themes. -->
+    <!-- Canvas colours are painted over photos, so they carry their own alpha and ignore the theme:
+         a dark scrim and white text stay legible on any picture. -->
     <Color x:Key="CanvasScrimTop">#00000000</Color>
     <Color x:Key="CanvasScrimBottom">#D900100E</Color>
     <Color x:Key="CanvasTopScrim">#8C00100E</Color>

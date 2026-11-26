@@ -20,8 +20,7 @@ public class FileLoggerProvider : ILoggerProvider
     {
         _loggers.Clear();
 
-        // FileLogger batches appends, so host shutdown is the last chance to get queued lines onto
-        // the disk. Bounded so a wedged filesystem can never hang process teardown.
+        // Last chance to get queued lines to disk; bounded so a wedged filesystem can't hang teardown.
         try
         {
             if (!FileLogger.FlushAsync().Wait(ShutdownFlushTimeout))

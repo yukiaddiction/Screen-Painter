@@ -10,22 +10,12 @@ using Microsoft.Extensions.Logging;
 namespace Screen_Painter.Services;
 
 /// <summary>
-/// A JSON list persisted in one file, with the failure policy that decides what a bad read means.
-///
-/// <para>
-/// Three failures are kept apart here because conflating them destroyed user data: a missing file
-/// really is an empty list; a file that is not JSON is corrupt and gets quarantined; a file that
-/// cannot be read at all is an error that must reach the caller and must block the next save.
-/// </para>
-///
-/// <para>
-/// No MAUI dependency, so it compile-links into the unit-test assembly with an
-/// <see cref="IFileStore"/> double and the policy is asserted directly.
-/// </para>
+/// A JSON list in one file. Bad reads are kept apart because conflating them destroyed user data:
+/// missing = empty list, not JSON = quarantined, unreadable = error that also blocks the next save.
+/// Kept MAUI-free so it compile-links into the unit tests.
 /// </summary>
 public abstract class JsonFileRepository
 {
-    /// <summary>How many quarantined copies of one file are kept before the oldest is dropped.</summary>
     private const int QuarantineRetention = 3;
 
     private readonly string _filePath;
@@ -33,11 +23,6 @@ public abstract class JsonFileRepository
     private readonly SemaphoreSlim _semaphore = new(1, 1);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    /// <summary>
-    /// Set when the last read failed for a reason that is not corruption. While it is set, writes
-    /// are refused: the file still holds data nobody could read, and overwriting it would destroy
-    /// it for good.
-    /// </summary>
     private bool _loadFailed;
 
     protected readonly ILogger _logger;
@@ -79,8 +64,7 @@ public abstract class JsonFileRepository
         }
         catch (Exception ex)
         {
-            // Unreadable is not empty. Latch the failure so a save cannot overwrite data that
-            // still exists, and let the caller see the error instead of an innocent empty list.
+            // Unreadable is not empty: latch the failure so a save can't overwrite data that still exists.
             _loadFailed = true;
             _logger.LogError(ex, "Failed to read {FileName}; its contents are left untouched", FileName);
             throw;
@@ -110,9 +94,8 @@ public abstract class JsonFileRepository
     }
 
     /// <summary>
-    /// Moves an unreadable file aside under a timestamped name, so a later write starts clean
-    /// without destroying the evidence. Copies are pruned so repeated corruption cannot fill the
-    /// app's data directory.
+    /// Moves a corrupt file aside under a timestamped name so later writes start clean without
+    /// destroying the evidence; old copies are pruned so repeated corruption can't fill the disk.
     /// </summary>
     private void QuarantineCorruptFile()
     {
@@ -144,7 +127,7 @@ public abstract class JsonFileRepository
             if (string.IsNullOrEmpty(directory))
                 return;
 
-            // Names sort chronologically because the stamp is fixed-width and leading.
+            // The stamp is fixed-width, so an ordinal sort is chronological.
             var stale = new List<string>(_files.ListFiles(directory, FileName + ".corrupt-*"));
             stale.Sort(StringComparer.Ordinal);
             int drop = stale.Count - QuarantineRetention;
@@ -157,6 +140,10 @@ public abstract class JsonFileRepository
         }
     }
 
+    /// <summary>
+    /// Writes via a temp file and replace. Refuses (throws) while the last read failed, since the
+    /// file still holds data nobody could read; other write errors are logged and swallowed.
+    /// </summary>
     protected async Task ReadModifyWriteAsync<T>(Func<List<T>, List<T>> modifier)
     {
         await _semaphore.WaitAsync().ConfigureAwait(false);
@@ -178,8 +165,7 @@ public abstract class JsonFileRepository
                 }
                 else
                 {
-                    // Corrupt existing data would make every subsequent write fail forever.
-                    // Quarantine it and start from an empty list instead.
+                    // Otherwise corrupt data would make every later write fail forever.
                     QuarantineCorruptFile();
                     items = new List<T>();
                 }
@@ -206,8 +192,7 @@ public abstract class JsonFileRepository
             }
             catch (Exception ex)
             {
-                // File.Replace can fail on some filesystems; fall back to an overwriting move so
-                // the write still lands atomically enough.
+                // File.Replace fails on some filesystems; an overwriting move is close enough.
                 _logger.LogDebug(ex, "Atomic replace of {FileName} failed; falling back to a move", FileName);
                 _files.Move(tmpPath, _filePath, overwrite: true);
             }

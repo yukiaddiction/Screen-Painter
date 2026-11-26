@@ -7,9 +7,8 @@ using Screen_Painter.Services.Security;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// Guards the folder-picker credential plumbing. The picker used to rely on the credential
-/// envelopes that were captured when the navigation route was built, so fixing an account in
-/// Settings had no effect on the folder browser and listing kept failing with HTTP 401.
+/// Folder-picker credential resolution. Guards against the picker using envelopes snapshotted into
+/// the route, which made account fixes in Settings ineffective and listing keep failing with 401.
 /// </summary>
 public class CloudAccountResolutionTests
 {
@@ -34,7 +33,7 @@ public class CloudAccountResolutionTests
     [Fact]
     public void Resolve_UsesCredentialsStoredOnTheAccount_NotTheRouteSnapshot()
     {
-        // The account was corrected AFTER this route was built with the old envelope.
+        // The account was corrected after this route was built with the old envelope.
         var account = Account("acc-1", "My Nextcloud", "https://dav.example.com/photos", "SP1:newuser", "SP1:newpass");
         var query = Route(
             ("accountId", "acc-1"),
@@ -54,7 +53,6 @@ public class CloudAccountResolutionTests
     [Fact]
     public void Resolve_PrefersTheAccountServerUrl()
     {
-        // Moving the account to a new base URL must also move the folder browser.
         var account = Account("acc-1", "My Nextcloud", "https://dav.example.com/new-root", "SP1:user", "SP1:pass");
         var query = Route(
             ("accountId", "acc-1"),
@@ -82,8 +80,7 @@ public class CloudAccountResolutionTests
     [Fact]
     public void Resolve_FallsBackToLegacyRouteCredentials_WhenNoAccountIdIsPresent()
     {
-        // Routes built by older app versions carried the envelopes directly. Shell hands these
-        // over already percent-decoded, so the resolver must pass them through untouched.
+        // Shell hands legacy route values over already percent-decoded, so they are not escaped here.
         var query = Route(
             ("serverUrl", "https://dav.example.com/photos"),
             ("type", "WebDav"),
@@ -137,7 +134,7 @@ public class CloudAccountResolutionTests
     [Fact]
     public void DescribeForSelection_DistinguishesAccountsThatShareAName()
     {
-        // Identical labels are what let an old record win the first-match lookup.
+        // Identical labels are what let a stale record win a first-match lookup.
         var stale = Account("11111111-1111-1111-1111-111111111111", "My Nextcloud", "https://dav.example.com", "SP1:old", "SP1:old");
         var fixedAccount = Account("22222222-2222-2222-2222-222222222222", "My Nextcloud", "https://dav.example.com", "SP1:new", "SP1:new");
 
@@ -149,7 +146,6 @@ public class CloudAccountResolutionTests
         Assert.Contains("11111111", staleLabel);
         Assert.Contains("22222222", fixedLabel);
 
-        // Selecting the corrected entry must resolve to that exact record.
         var accounts = new List<CloudAccount> { stale, fixedAccount };
         var selected = accounts.FirstOrDefault(a => CloudAccountResolver.DescribeForSelection(a) == fixedLabel);
 
@@ -180,7 +176,7 @@ public class CloudAccountResolutionTests
         Assert.Equal("SP1:user", updated.EncryptedUsername);
         Assert.Equal(account.Type, updated.Type);
 
-        // The original instance is left untouched — the list holds the replacement.
+        // The caller swaps the returned copy into the list, so the original must stay unmodified.
         Assert.Equal("My Nextcloud", account.Name);
         Assert.Equal("SP1:oldpass", account.EncryptedPasswordOrToken);
     }

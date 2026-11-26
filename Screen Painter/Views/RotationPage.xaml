@@ -11,8 +11,7 @@
 
     <Grid RowDefinitions="Auto, *">
 
-        <!-- Page header: every tab root carries its own header so the three stacks have a
-             single shared frame instead of mixing native and custom navigation bars. -->
+        <!-- Each tab root draws its own header so all three stacks share one frame instead of mixing native and custom nav bars. -->
         <Grid Grid.Row="0" Padding="24,22,24,10" ColumnDefinitions="*, Auto">
             <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
                 <Label Text="Rotation" Style="{StaticResource MaterialHeaderTitle}" />

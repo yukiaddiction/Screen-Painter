@@ -4,41 +4,25 @@ using System.Text.RegularExpressions;
 namespace Screen_Painter.Services.Logging;
 
 /// <summary>
-/// Removes credentials and signed-query material from URLs before they reach a log.
-///
-/// <para>
-/// WebDAV and cloud URLs can carry credentials in their user-info part
-/// (<c>https://user:pass@host/path</c>) and signed links carry their authorisation in the query
-/// string (<c>?X-Amz-Signature=…</c>). The log viewer shows these files to the user and the log is
-/// a plain file on disk, so both have to be stripped at the point of writing.
-/// </para>
-///
-/// <para>
-/// <see cref="Text"/> is applied to every formatted log line, which makes the redaction total: a
-/// call site that forgets to use <see cref="Url"/> is still covered. <see cref="Url"/> is for the
-/// structured sites that want a clean value rather than a message.
-/// </para>
-///
-/// <para>Pure BCL, so it compile-links into the unit-test assembly.</para>
+/// Strips URL credentials (<c>user:pass@</c>) and query strings (signed links like <c>?X-Amz-Signature=</c>)
+/// because logs are plain files shown in the viewer. FileLogger runs <see cref="Text"/> on every line,
+/// so call sites that forget <see cref="Url"/> are still covered.
 /// </summary>
 public static class LogRedactor
 {
     public const string Redacted = "<redacted>";
 
-    /// <summary>Credentials in the user-info section: <c>scheme://user:pass@host</c>.</summary>
+    // Scheme plus user-info up to '@': "https://user:pass@host/x" captures "https://" and drops "user:pass".
     private static readonly Regex UserInfoPattern = new(
         @"(?<scheme>[a-z][a-z0-9+.\-]*://)[^/\s@]*@",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <summary>A query string or fragment following a URL, up to whitespace or a closing quote.</summary>
+    // URL head up to '?' or '#', then the query/fragment up to whitespace, quote or angle bracket:
+    // "https://h/p?sig=abc" keeps "https://h/p" and drops "?sig=abc".
     private static readonly Regex QueryPattern = new(
         @"(?<head>[a-z][a-z0-9+.\-]*://[^\s""'<>?#]+)[?#][^\s""'<>]*",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <summary>
-    /// Redacts any credential-looking part of a free-text log line. Safe for prose that contains no
-    /// URL at all (it is returned unchanged).
-    /// </summary>
     public static string Text(string? value)
     {
         if (string.IsNullOrEmpty(value))
@@ -49,9 +33,8 @@ public static class LogRedactor
     }
 
     /// <summary>
-    /// A single URL reduced to what is safe to log: scheme, host, port and path. User-info is
-    /// dropped entirely and any query or fragment is replaced by a marker. Values that do not parse
-    /// as an absolute http(s)/ftp URL are passed through <see cref="Text"/> instead.
+    /// Reduces a URL to scheme, host, port and path, marking any dropped query/fragment.
+    /// Values that don't parse as an absolute URL with a host fall back to <see cref="Text"/>.
     /// </summary>
     public static string Url(string? raw)
     {
@@ -63,7 +46,7 @@ public static class LogRedactor
 
         bool hadQuery = !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment);
 
-        // Uri.Authority includes user-info; Building from scheme/host/port keeps it out.
+        // Not Uri.Authority: building from host/port keeps user-info out.
         string authority = uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
         string path = uri.AbsolutePath;
 

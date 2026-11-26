@@ -4,9 +4,8 @@ using System.Text.Json.Serialization;
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// A detected face as a normalized rectangle (0..1, origin top-left) measured against the
-/// image the detector actually ran on. Deliberately free of any platform type so the
-/// auto-framing math stays unit-testable off-device.
+/// A detected face as a normalized rectangle (0..1, origin top-left) on the image the detector ran on.
+/// Free of platform types so the auto-framing math stays unit-testable off-device.
 /// </summary>
 public class FaceBox
 {
@@ -39,9 +38,8 @@ public class FaceBox
 }
 
 /// <summary>
-/// Outcome of one detection pass. Carries the dimensions of the bitmap the faces were
-/// measured against so normalized coordinates can never be reinterpreted against a
-/// differently sized decode.
+/// One detection pass. Carries the measured bitmap's size so normalized coordinates are never
+/// reinterpreted against a differently sized decode.
 /// </summary>
 public class FaceDetectionResult
 {
@@ -65,7 +63,6 @@ public class FaceDetectionResult
     [JsonIgnore]
     public bool HasFaces => Faces != null && Faces.Length > 0;
 
-    /// <summary>A result is only usable when it measured a real bitmap.</summary>
     [JsonIgnore]
     public bool HasAttentionProfile =>
         HorizontalProfile is { Length: > 0 } && VerticalProfile is { Length: > 0 };

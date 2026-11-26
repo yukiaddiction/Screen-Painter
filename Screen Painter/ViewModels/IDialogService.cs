@@ -4,9 +4,8 @@ using Microsoft.Maui.Controls;
 namespace Screen_Painter.ViewModels;
 
 /// <summary>
-/// The dialogs a view model is allowed to show. Commands used to reach for
-/// <c>ShellHelper</c> (and before that the page's code-behind) directly, which made the decision
-/// untestable and split it between the page and its view model.
+/// The dialogs a view model may show, abstracted so dialog decisions live in the view model and
+/// can be tested instead of calling <c>ShellHelper</c> directly.
 /// </summary>
 public interface IDialogService
 {

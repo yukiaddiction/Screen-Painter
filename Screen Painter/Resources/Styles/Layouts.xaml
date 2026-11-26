@@ -8,7 +8,7 @@
 
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
 
-    <!-- ===== Corner Radii (x:Double  EMAUI implicitly converts to CornerRadius) ===== -->
+    <!-- Radii are x:Double; MAUI converts them to CornerRadius implicitly. -->
 
     <x:Double x:Key="CardCornerRadius">14</x:Double>
 
@@ -36,8 +36,6 @@
 
     <x:Int32 x:Key="RoundButtonRadius">24</x:Int32>
 
-    <!-- ===== Font Sizes ===== -->
-
     <x:Double x:Key="PageTitleFontSize">22</x:Double>
 
     <x:Double x:Key="SectionTitleFontSize">18</x:Double>
@@ -56,8 +54,6 @@
 
     <x:Double x:Key="FolderItemFontSize">15</x:Double>
 
-    <!-- ===== Spacing (StackLayout/VerticalStackLayout Spacing) ===== -->
-
     <x:Double x:Key="SectionSpacing">16</x:Double>
 
     <x:Double x:Key="GroupSpacing">14</x:Double>
@@ -72,10 +68,7 @@
 
     <x:Double x:Key="MicroSpacing">2</x:Double>
 
-    <!-- ===== Button Heights ===== -->
-
-    <!-- Every interactive height here is at least 48dp: these are touch targets first and
-         visual sizes second (the smallest ones used to be 26-40dp). -->
+    <!-- Interactive heights are at least 48dp: touch targets first, visual sizes second. -->
 
     <x:Double x:Key="PrimaryButtonHeight">50</x:Double>
 
@@ -93,15 +86,11 @@
 
     <x:Double x:Key="SmallIconButtonSize">48</x:Double>
 
-    <!-- ===== Card Heights ===== -->
-
     <x:Double x:Key="ThumbnailCardHeight">140</x:Double>
 
     <x:Double x:Key="PreviewCardHeight">390</x:Double>
 
     <x:Double x:Key="PreviewCardWidth">220</x:Double>
-
-    <!-- ===== Margins ===== -->
 
     <Thickness x:Key="PageMargin">16</Thickness>
 
@@ -131,8 +120,6 @@
 
     <Thickness x:Key="EmptyStateMargin">0,40,0,0</Thickness>
 
-    <!-- ===== Paddings ===== -->
-
     <Thickness x:Key="CardPadding">16</Thickness>
 
     <Thickness x:Key="CardPaddingCompact">14</Thickness>
@@ -159,13 +146,7 @@
 
     <Thickness x:Key="FolderItemPadding">16,14</Thickness>
 
-    <!-- ===== Separator Thickness ===== -->
-
     <x:Double x:Key="SeparatorHeight">1</x:Double>
-
-    <!-- ===== Reusable Named Styles ===== -->
-
-    <!-- Card Border: standard clickable/detail card -->
 
     <Style x:Key="CardBorder" TargetType="Border">
 
@@ -188,8 +169,6 @@
         <Setter Property="Padding" Value="{StaticResource CardPadding}" />
 
     </Style>
-
-    <!-- Banner Border: header/intro card at page top -->
 
     <Style x:Key="BannerBorder" TargetType="Border">
         <Setter Property="Padding" Value="{StaticResource BannerPadding}" />
@@ -224,8 +203,6 @@
 
     </Style>
 
-    <!-- Section Border: grouping related controls -->
-
     <Style x:Key="SectionBorder" TargetType="Border">
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightCardBg}, Dark={StaticResource DarkCardBg}}" />
@@ -248,8 +225,6 @@
 
     </Style>
 
-    <!-- Embedded Border: nested inside a section card -->
-
     <Style x:Key="EmbeddedBorder" TargetType="Border">
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightPageBg}, Dark={StaticResource DarkPageBg}}" />
@@ -269,8 +244,6 @@
         <Setter Property="StrokeThickness" Value="0" />
 
     </Style>
-
-    <!-- Info Pill Border: small label badge -->
 
     <Style x:Key="InfoPillBorder" TargetType="Border">
 
@@ -294,8 +267,6 @@
 
     </Style>
 
-    <!-- Encrypted Badge Pill Border -->
-
     <Style x:Key="EncryptedPillBorder" TargetType="Border">
 
         <Setter Property="Padding" Value="{StaticResource PillPaddingCompact}" />
@@ -317,8 +288,6 @@
         <Setter Property="StrokeThickness" Value="0" />
 
     </Style>
-
-    <!-- Folder Item Border -->
 
     <Style x:Key="FolderItemBorder" TargetType="Border">
 
@@ -342,8 +311,6 @@
 
     </Style>
 
-    <!-- Primary Action Button -->
-
     <Style x:Key="PrimaryButton" TargetType="Button">
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
@@ -359,8 +326,6 @@
         <Setter Property="Padding" Value="{StaticResource ButtonPaddingMd}" />
 
     </Style>
-
-    <!-- Secondary Button -->
 
     <Style x:Key="SecondaryButton" TargetType="Button">
 
@@ -378,8 +343,6 @@
 
     </Style>
 
-    <!-- Delete / Danger Button -->
-
     <Style x:Key="DangerButton" TargetType="Button">
 
         <Setter Property="BackgroundColor" Value="{StaticResource Danger}" />
@@ -391,8 +354,6 @@
         <Setter Property="Padding" Value="{StaticResource ButtonPaddingSm}" />
 
     </Style>
-
-    <!-- Standard Action Button (large, bottom-bar) -->
 
     <Style x:Key="ActionButton" TargetType="Button">
 
@@ -408,8 +369,6 @@
 
     </Style>
 
-    <!-- Save / Confirm Button -->
-
     <Style x:Key="SaveButton" TargetType="Button">
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkBorder}}" />
@@ -424,8 +383,6 @@
 
     </Style>
 
-    <!-- Inline Small Button (e.g. Settings, Test, Delete in list) -->
-
     <Style x:Key="InlinePrimaryButton" TargetType="Button">
 
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}" />
@@ -439,8 +396,6 @@
         <Setter Property="Padding" Value="{StaticResource ButtonPaddingSm}" />
 
     </Style>
-
-    <!-- Transparent Outline Button -->
 
     <Style x:Key="OutlineButton" TargetType="Button">
 
@@ -462,8 +417,6 @@
 
     </Style>
 
-    <!-- Page Title Label (top banner title) -->
-
     <Style x:Key="PageTitleLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource PageTitleFontSize}" />
@@ -473,8 +426,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
 
     </Style>
-
-    <!-- Section Title Label -->
 
     <Style x:Key="SectionTitleLabel" TargetType="Label">
 
@@ -486,8 +437,6 @@
 
     </Style>
 
-    <!-- Section Subtitle Label -->
-
     <Style x:Key="SectionSubtitleLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource SectionSubtitleFontSize}" />
@@ -495,8 +444,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
 
     </Style>
-
-    <!-- Card Title Label (collection list cards) -->
 
     <Style x:Key="CardTitleLabel" TargetType="Label">
 
@@ -508,8 +455,6 @@
 
     </Style>
 
-    <!-- Subtitle Label (smaller descriptive text) -->
-
     <Style x:Key="SubtitleLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource BodyFontSize}" />
@@ -517,8 +462,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
 
     </Style>
-
-    <!-- Caption Label (field labels, hints) -->
 
     <Style x:Key="CaptionLabel" TargetType="Label">
 
@@ -528,8 +471,6 @@
 
     </Style>
 
-    <!-- Small Caption Label (pills, badges, day labels) -->
-
     <Style x:Key="SmallCaptionLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
@@ -538,8 +479,6 @@
 
     </Style>
 
-    <!-- Overline Label (tiny labels) -->
-
     <Style x:Key="OverlineLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource OverlineFontSize}" />
@@ -547,8 +486,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
 
     </Style>
-
-    <!-- Body Bold Label -->
 
     <Style x:Key="BodyBoldLabel" TargetType="Label">
 
@@ -560,8 +497,6 @@
 
     </Style>
 
-    <!-- Body Small Label -->
-
     <Style x:Key="BodySmallLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}" />
@@ -570,8 +505,6 @@
 
     </Style>
 
-    <!-- Accent Small Caption (e.g. schedule hint) -->
-
     <Style x:Key="AccentCaptionLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource BodySmallFontSize}" />
@@ -579,8 +512,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource LightAccent}}" />
 
     </Style>
-
-    <!-- Status Banner Label -->
 
     <Style x:Key="StatusBannerLabel" TargetType="Label">
 
@@ -592,8 +523,6 @@
 
     </Style>
 
-    <!-- Folder Item Name Label -->
-
     <Style x:Key="FolderItemLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource FolderItemFontSize}" />
@@ -603,8 +532,6 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" />
 
     </Style>
-
-    <!-- Empty State Label -->
 
     <Style x:Key="EmptyStateLabel" TargetType="Label">
 
@@ -616,8 +543,6 @@
 
     </Style>
 
-    <!-- Empty State Detail Label -->
-
     <Style x:Key="EmptyStateDetailLabel" TargetType="Label">
 
         <Setter Property="FontSize" Value="{StaticResource BodyFontSize}" />
@@ -628,8 +553,6 @@
 
     </Style>
 
-    <!-- Input Field Label -->
-
     <Style x:Key="InputLabel" TargetType="Label">
 
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
@@ -637,8 +560,6 @@
         <Setter Property="FontSize" Value="{StaticResource CaptionFontSize}" />
 
     </Style>
-
-    <!-- Thumbnail Card (clipped image container) -->
 
     <Style x:Key="ThumbnailBorder" TargetType="Border">
 
@@ -664,18 +585,15 @@
 
     </Style>
 
-    <!-- ===== Collection Card Thumbnail Collage ===== -->
     <x:Double x:Key="CollageCellSpacing">3</x:Double>
     <x:Double x:Key="ShimmerStripeWidth">90</x:Double>
     <Color x:Key="ShimmerHighlight">#40FFFFFF</Color>
 
-    <!-- Skeleton tile shown while previews load -->
     <Style x:Key="SkeletonTile" TargetType="BoxView">
         <Setter Property="Color" Value="{AppThemeBinding Light={StaticResource LightBorder}, Dark={StaticResource DarkBorder}}" />
         <Setter Property="CornerRadius" Value="4" />
     </Style>
 
-    <!-- Empty-state placeholder labels -->
     <Style x:Key="PlaceholderLabel" TargetType="Label">
         <Setter Property="FontSize" Value="{StaticResource CaptionSmallFontSize}" />
         <Setter Property="FontAttributes" Value="Bold" />
@@ -688,8 +606,6 @@
         <Setter Property="HorizontalTextAlignment" Value="Center" />
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource LightSecondaryText}, Dark={StaticResource DarkSecondaryText}}" />
     </Style>
-
-    <!-- Preview Canvas Frame (image editor preview) -->
 
     <Style x:Key="PreviewCanvasBorder" TargetType="Border">
 
@@ -723,8 +639,6 @@
 
     </Style>
 
-    <!-- Switch (Themed) -->
-
     <Style x:Key="ThemedSwitch" TargetType="Switch">
 
         <Setter Property="ThumbColor" Value="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkPrimaryText}}" />
@@ -733,10 +647,7 @@
 
     </Style>
 
-    <!-- ===== Tabbed redesign: canvas, bento and glass dimensions ===== -->
-
-    <!-- Tile heights are deliberately not repeated here: BentoRhythm drives them so the -->
-    <!-- staggered row rhythm has a single source of truth in code. -->
+    <!-- Bento tile heights are not defined here: BentoRhythm in code is their single source of truth. -->
 
     <x:Double x:Key="BentoTileCornerRadius">22</x:Double>
 

@@ -6,11 +6,7 @@ namespace Screen_Painter.Services.Storage;
 
 public static class StorageProviderExtensions
 {
-    /// <summary>
-    /// Decrypts the username/password pair every credentialed source stores. Both values are
-    /// optional on disk, so a missing side becomes the empty string rather than failing the whole
-    /// request.
-    /// </summary>
+    /// <summary>Both values are optional on disk, so a missing one becomes empty rather than failing the request.</summary>
     public static async Task<(string username, string password)> DecryptCredentialsAsync(
         this ISecureStorageService secureStorage,
         CredentialedEntity entity)

@@ -2,9 +2,7 @@ using Screen_Painter;
 
 namespace ScreenPainter.Tests;
 
-/// <summary>
-/// The reentrancy flag that keeps a double tap from pushing the same page twice.
-/// </summary>
+/// <summary>The reentrancy flag that keeps a double tap from pushing the same page twice.</summary>
 public class NavigationGuardTests
 {
     [Fact]
@@ -41,7 +39,7 @@ public class NavigationGuardTests
         Assert.False(NavigationGuard.TryEnter());
         Assert.False(NavigationGuard.TryEnter());
 
-        // Releasing once must be enough: the failed attempts never owned the slot.
+        // The refused attempts never owned the slot, so a single release must free it.
         NavigationGuard.Exit();
 
         Assert.False(NavigationGuard.IsNavigating);

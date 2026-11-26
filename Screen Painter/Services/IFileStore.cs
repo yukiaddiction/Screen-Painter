@@ -6,13 +6,8 @@ using System.Threading.Tasks;
 namespace Screen_Painter.Services;
 
 /// <summary>
-/// The handful of filesystem operations the JSON repositories need.
-///
-/// <para>
-/// Exists so the read-failure policy in <see cref="JsonFileRepository"/> can be exercised off-device:
-/// the difference between "the file is not JSON" and "the file could not be read" is the whole of
-/// BUG-12, and it is not observable through a device filesystem alone.
-/// </para>
+/// Filesystem seam so <see cref="JsonFileRepository"/>'s read-failure policy can be tested off-device:
+/// telling "not JSON" apart from "could not be read" (BUG-12) can't be provoked on a real filesystem.
 /// </summary>
 public interface IFileStore
 {
@@ -31,7 +26,6 @@ public interface IFileStore
     void Delete(string path);
 }
 
-/// <summary>The real filesystem.</summary>
 public sealed class SystemFileStore : IFileStore
 {
     public static SystemFileStore Instance { get; } = new();

@@ -8,11 +8,6 @@ namespace Screen_Painter.Views;
 public partial class CollectionDetailPage : BaseContentPage
 {
     private readonly CollectionDetailViewModel _viewModel;
-
-    /// <summary>
-    /// Set when "Save Collection" or "Re-apply &amp; Refresh" is tapped. Leaving the page after
-    /// one of those persists the collection, which is what makes the Browse list stale.
-    /// </summary>
     private bool _collectionPersisted;
 
     public CollectionDetailPage(CollectionDetailViewModel viewModel)
@@ -34,6 +29,7 @@ public partial class CollectionDetailPage : BaseContentPage
         }
     }
 
+    /// <summary>Marks Browse stale only if Save or Re-apply was tapped, so Browse keeps its scroll otherwise.</summary>
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
@@ -47,10 +43,6 @@ public partial class CollectionDetailPage : BaseContentPage
 
     private void OnCollectionPersistedClicked(object sender, EventArgs e) => _collectionPersisted = true;
 
-    /// <summary>
-    /// Removing a folder drops it from the collection on save, so it is confirmed first — the
-    /// pictures themselves stay on disk either way.
-    /// </summary>
     private async void OnRemoveFolderClicked(object sender, EventArgs e)
     {
         try
@@ -75,20 +67,12 @@ public partial class CollectionDetailPage : BaseContentPage
         }
     }
 
-    /// <summary>
-    /// The page only forwards the tap; picking the folder and deciding what to do with the result
-    /// is the view model's command.
-    /// </summary>
     private void OnAddLocalFolderClicked(object sender, EventArgs e)
     {
         if (_viewModel.PickLocalFolderCommand.CanExecute(null))
             _viewModel.PickLocalFolderCommand.Execute(null);
     }
 
-    /// <summary>
-    /// Forwards the one-time re-pick for a folder that still holds an absolute path from before the
-    /// Storage Access Framework migration.
-    /// </summary>
     private void OnRepickFolderClicked(object sender, EventArgs e)
     {
         try

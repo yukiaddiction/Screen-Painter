@@ -3,9 +3,8 @@ using Screen_Painter.Services.Storage;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The local folder identifier is the whole migration contract: a tree URI means SAF listing, an
-/// absolute path means the legacy fallback and a one-time re-pick prompt. Getting this wrong would
-/// either drop existing folders or try to read a SAF grant as a file path.
+/// The local folder identifier is the SAF migration contract: a tree URI is listed through SAF, anything
+/// else needs a one-time re-pick. Misclassifying either drops folders or reads a SAF grant as a path.
 /// </summary>
 public class LocalFolderAccessTests
 {
@@ -37,8 +36,7 @@ public class LocalFolderAccessTests
     [Theory]
     [InlineData("/storage/emulated/0/Pictures", true)]
     [InlineData("/sdcard/Pictures/Walls", true)]
-    // The old typed-path fallback could persist a relative path too; it is just as unreadable
-    // through the document provider and needs the same one-time re-pick.
+    // The old typed-path fallback could also persist relative paths, equally unreadable via SAF.
     [InlineData("Pictures/Walls", true)]
     [InlineData("content://com.android.externalstorage.documents/tree/primary%3APictures", false)]
     [InlineData("content://com.android.externalstorage.documents/tree/primary%3APictures%2FWalls", false)]

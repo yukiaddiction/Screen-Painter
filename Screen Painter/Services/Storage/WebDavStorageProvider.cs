@@ -38,34 +38,20 @@ public class WebDavDirectoryListing
     public List<string> Subfolders { get; set; } = new();
 }
 
+/// <summary>
+/// WebDAV over PROPFIND with Basic auth, only ever sent to the account's own origin. Folder image indexes are
+/// cached for hours (instance-scoped; the provider is a DI singleton) so refills don't re-walk the tree.
+/// </summary>
 public class WebDavStorageProvider : IStorageProvider
 {
     private readonly ISecureStorageService _secureStorage;
 
-    /// <summary>
-    /// Every failure below used to be swallowed into an empty list or a null stream, which left the
-    /// cache refill with nothing to download and nothing in the log to explain why. The provider is
-    /// constructed through DI, so it can report through the same file log as everything else.
-    /// </summary>
     private readonly ILogger<WebDavStorageProvider> _logger;
 
-    /// <summary>
-    /// How long a folder's image index is reused before the tree is walked again. A refill used to
-    /// re-run a full recursive PROPFIND per folder on every rotation — dozens of requests to answer
-    /// a question whose answer changes when a person adds a picture to a folder. Six hours is the
-    /// trade from the audit: new pictures appear within a day's worth of rotations, and the server
-    /// stops being asked the same thing over and over.
-    /// </summary>
     private static readonly TimeSpan ImageIndexTtl = TimeSpan.FromHours(6);
 
-    /// <summary>Bound on the cached indexes; each one holds a folder's whole identifier list.</summary>
     private const int MaxImageIndexCacheEntries = 16;
 
-    /// <summary>
-    /// Per-folder image index, keyed by folder id and normalized root URL. Instance-scoped: the
-    /// provider is a DI singleton, so every refill shares it, and a test that builds its own
-    /// provider starts cold.
-    /// </summary>
     private readonly ConcurrentDictionary<string, ImageIndex> _imageIndexCache = new(StringComparer.Ordinal);
 
     private sealed class ImageIndex
@@ -76,29 +62,12 @@ public class WebDavStorageProvider : IStorageProvider
 
     private static readonly HttpClient HttpClient;
 
-    /// <summary>
-    /// Downloads get their own client. The shared one is capped by
-    /// <see cref="AppConstants.HttpRequestTimeoutSeconds"/> (30s), which — with
-    /// HttpCompletionOption.ResponseHeadersRead — covers the whole body transfer, so a slow phone
-    /// link truncates a perfectly good download and the caller only ever saw a silent null.
-    /// </summary>
     private static readonly HttpClient DownloadHttpClient;
 
-    /// <summary>
-    /// Total-size guard for one PROPFIND body. This is no longer a memory bound: the body is parsed
-    /// as it arrives, one entry at a time, so the ceiling only stops a server from streaming an
-    /// endless listing; a large library no longer has to fit in a string and an XML tree.
-    /// </summary>
     private const long MaxPropfindCharacters = 64L * 1024 * 1024;
 
-    /// <summary>
-    /// The single User-Agent both clients send. Some WebDAV servers reject the default .NET agent;
-    /// the browser-style prefix stays because it is what those servers accept, while the trailing
-    /// product token still identifies the app.
-    /// </summary>
     private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 ScreenPainter/1.0";
 
-    /// <summary>One <c>&lt;d:response&gt;</c> from a PROPFIND multistatus body.</summary>
     private sealed class PropfindEntry
     {
         public string Href { get; init; } = string.Empty;
@@ -106,11 +75,7 @@ public class WebDavStorageProvider : IStorageProvider
         public DateTime? LastModifiedUtc { get; init; }
     }
 
-    /// <summary>
-    /// One PROPFIND with its body already parsed. The body is consumed while the per-server
-    /// concurrency slot is held — a listing still counts as one in-flight request for the whole
-    /// transfer — but nothing buffers the document as a string any more.
-    /// </summary>
+    /// <summary>Parsed while the per-server slot is held, so a listing counts as one in-flight request for its whole transfer.</summary>
     private sealed class PropfindResult
     {
         public HttpStatusCode StatusCode { get; init; }
@@ -118,17 +83,14 @@ public class WebDavStorageProvider : IStorageProvider
         public string FinalUrl { get; init; } = string.Empty;
         public List<PropfindEntry> Entries { get; init; } = new();
 
-        /// <summary>Set when the status was fine but the body could not be read as XML.</summary>
         public string? XmlError { get; init; }
 
         public bool IsSuccess => (int)StatusCode is >= 200 and < 300;
     }
 
     /// <summary>
-    /// Parses a PROPFIND multistatus straight off the response stream and returns one entry per
-    /// <c>&lt;d:response&gt;</c>. The whole document used to be buffered as a string and then built
-    /// into an <c>XDocument</c> — two copies of a listing that can be tens of megabytes on a large
-    /// library. Only the element being read is materialised here.
+    /// Streams the multistatus body one <c>&lt;d:response&gt;</c> at a time so large libraries never sit in memory
+    /// as a string or XDocument; the character cap only stops a server streaming an endless listing.
     /// </summary>
     private static async Task<List<PropfindEntry>> ParsePropfindEntriesAsync(Stream body, CancellationToken ct)
     {
@@ -209,12 +171,7 @@ public class WebDavStorageProvider : IStorageProvider
         return entries;
     }
 
-    /// <summary>
-    /// One PROPFIND entry resolved against the account's origin, with the extension decision
-    /// already made. A <c>&lt;d:response&gt;</c> can name a collection or a file, and only an image
-    /// extension makes the latter a picture this provider offers; that rule used to be repeated in
-    /// every listing method.
-    /// </summary>
+    /// <summary>Centralizes the "image file vs collection" decision so listing methods don't each repeat it.</summary>
     private sealed class ResolvedPropfindEntry
     {
         public string Href { get; init; } = string.Empty;
@@ -225,10 +182,7 @@ public class WebDavStorageProvider : IStorageProvider
         public bool IsImage { get; init; }
     }
 
-    /// <summary>
-    /// Resolves hrefs and classifies entries. An href outside the account's origin is dropped rather
-    /// than fetched without credentials; see <see cref="WebDavHrefPolicy"/>.
-    /// </summary>
+    /// <summary>Off-origin hrefs are dropped rather than fetched without credentials (see <see cref="WebDavHrefPolicy"/>).</summary>
     private static IEnumerable<ResolvedPropfindEntry> ResolveEntries(
         IEnumerable<PropfindEntry> entries,
         Uri? accountOrigin,
@@ -258,12 +212,7 @@ public class WebDavStorageProvider : IStorageProvider
         }
     }
 
-    /// <summary>
-    /// Collects the text of the element the reader is currently on, leaving the reader on its end
-    /// tag so the outer loop still sees the boundary of the enclosing element. The streaming reader
-    /// has no <c>XElement</c> to hand back, and reading the content element-by-element is what keeps
-    /// memory flat while a multistatus body is enumerated.
-    /// </summary>
+    /// <summary>Stops at the next tag without consuming past it, so the outer loop still sees the enclosing element's boundary.</summary>
     private static async Task<string> ReadElementTextAsync(System.Xml.XmlReader reader, CancellationToken ct)
     {
         if (reader.IsEmptyElement)
@@ -290,11 +239,6 @@ public class WebDavStorageProvider : IStorageProvider
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ServerSemaphores = new();
     private const int MaxConcurrentPerServer = 3;
 
-    /// <summary>
-    /// How many times a download request that produced no response is repeated. Kept small and
-    /// deliberately separate from <see cref="AppConstants.MaxHttpRedirects"/>: a redirect and a
-    /// dropped connection are different failures and must not spend one shared budget.
-    /// </summary>
     private const int MaxTransientRetries = 2;
     private const int RetryBackoffMs = 750;
 
@@ -315,6 +259,11 @@ public class WebDavStorageProvider : IStorageProvider
         "  </d:prop>\r\n" +
         "</d:propfind>";
 
+    /// <summary>
+    /// Auto-redirect is off because following it drops Basic auth. Downloads get their own client since, with
+    /// ResponseHeadersRead, the shared 30s timeout covers the body and would truncate slow transfers. The
+    /// browser-style User-Agent is kept because some WebDAV servers reject the default .NET one.
+    /// </summary>
     static WebDavStorageProvider()
     {
         var handler = new SocketsHttpHandler
@@ -352,10 +301,6 @@ public class WebDavStorageProvider : IStorageProvider
         _logger = loggerFactory?.CreateLogger<WebDavStorageProvider>() ?? NullLogger<WebDavStorageProvider>.Instance;
     }
 
-    /// <summary>
-    /// The origin this account is anchored to. Every request URL is measured against it, never
-    /// against itself — see <see cref="WebDavHrefPolicy"/>.
-    /// </summary>
     private static Uri? GetAccountOrigin(FolderSource folderSource)
         => WebDavHrefPolicy.GetOrigin(NormalizeWebDavUrl(folderSource.PathOrUrl));
 
@@ -515,8 +460,7 @@ public class WebDavStorageProvider : IStorageProvider
 
         var url = rawUrl.Trim();
 
-        // Enforce HTTPS for non-loopback hosts so Basic credentials are never
-        // transmitted in cleartext. Loopback (localhost) is allowed for local dev.
+        // Upgrade non-loopback http so Basic credentials never travel in cleartext.
         if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !IsLoopbackHost(url))
         {
             url = "https://" + url.Substring("http://".Length);
@@ -545,6 +489,7 @@ public class WebDavStorageProvider : IStorageProvider
         Array.Clear(authBytes, 0, authBytes.Length);
     }
 
+    /// <summary>Follows redirects manually to keep Basic auth, refusing any that leave the account's origin.</summary>
     private static async Task<PropfindResult> SendWebDavPropfindAsync(
         string targetUrl,
         Uri? accountOrigin,
@@ -570,14 +515,10 @@ public class WebDavStorageProvider : IStorageProvider
                     request.Headers.Add("Depth", "1");
                     request.Content = new StringContent(PropfindBody, Encoding.UTF8, "application/xml");
 
-                    // Only forward Basic auth to the same origin. A cross-origin
-                    // redirect must not receive our credentials.
                     if (WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                         AddBasicAuth(request, username, password);
 
-                    // ResponseHeadersRead is what makes the streaming below real: with the default
-                    // completion option HttpClient buffers the whole response before returning, so
-                    // the listing would still be held in memory as one block before parsing began.
+                    // ResponseHeadersRead is required for streaming; the default buffers the whole listing first.
                     response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -586,13 +527,10 @@ public class WebDavStorageProvider : IStorageProvider
                 }
                 catch (Exception ex)
                 {
-                    // A transport failure or timeout is reported, never replayed bodyless. Silently
-                    // retrying without the body turned a dead connection into "the server disliked
-                    // the XML", and the server may already have acted on the first request.
+                    // Never replay bodyless on a transport failure: it masks a dead connection and the server may have acted.
                     throw new HttpRequestException($"WebDAV PROPFIND failed — {ex.GetType().Name}: {ex.Message}", ex);
                 }
 
-                // Handle manual redirect to preserve Basic Auth header
                 if (WebDavHrefPolicy.IsRedirectStatus((int)response.StatusCode))
                 {
                     var redirectLocation = response.Headers.Location;
@@ -602,8 +540,6 @@ public class WebDavStorageProvider : IStorageProvider
                         currentUrl = WebDavHrefPolicy.ResolveRedirect(currentUrl, redirectLocation);
                         if (!currentUrl.EndsWith('/')) currentUrl += "/";
 
-                        // A redirect out of the account's origin is refused: following it would
-                        // either hand the credentials to another host or downgrade them to http.
                         if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl))
                             throw new HttpRequestException("WebDAV redirect left the account's origin.");
 
@@ -611,8 +547,7 @@ public class WebDavStorageProvider : IStorageProvider
                     }
                 }
 
-                // Only a server rejecting the XML body gets a bodyless retry. 405 means PROPFIND
-                // itself is not allowed, where the missing body is not what failed.
+                // Some servers reject the XML body (400/415); retry once without it. 405 means PROPFIND itself is refused.
                 if (response.StatusCode == HttpStatusCode.BadRequest ||
                     response.StatusCode == HttpStatusCode.UnsupportedMediaType)
                 {
@@ -638,11 +573,7 @@ public class WebDavStorageProvider : IStorageProvider
         }
     }
 
-    /// <summary>
-    /// Reads one PROPFIND response to the end while the caller still holds the server's concurrency
-    /// slot, then disposes it. A non-2xx status is not parsed: the body of a rejected request is not
-    /// a listing, and the callers only report the status.
-    /// </summary>
+    /// <summary>Must run while the caller holds the server slot. Non-2xx bodies aren't parsed: they aren't listings.</summary>
     private static async Task<PropfindResult> ReadPropfindResultAsync(
         HttpResponseMessage response,
         string finalUrl,
@@ -682,8 +613,7 @@ public class WebDavStorageProvider : IStorageProvider
             }
             catch (Exception ex)
             {
-                // A body that is not XML is reported rather than thrown: the diagnostic paths have to
-                // show what the server actually answered instead of failing the entire scan quietly.
+                // Reported, not thrown, so diagnostics can show what the server actually answered.
                 return new PropfindResult
                 {
                     StatusCode = status,
@@ -707,8 +637,6 @@ public class WebDavStorageProvider : IStorageProvider
         var indexKey = GetImageIndexKey(folderSource);
         if (_imageIndexCache.TryGetValue(indexKey, out var cachedIndex) && cachedIndex.ExpiresUtc > DateTime.UtcNow)
         {
-            // Serving the cached index is the whole point of PERF-01: the refill asks for the same
-            // folder every time, and the previous scan is still what a fresh one would find.
             _logger.LogInformation("WebDAV listing served from the folder index — folder: {Name}, images: {Count}, expires: {Expires:HH:mm} UTC",
                 folderSource.Name, cachedIndex.Identifiers.Count, cachedIndex.ExpiresUtc);
             return new List<string>(cachedIndex.Identifiers);
@@ -719,7 +647,6 @@ public class WebDavStorageProvider : IStorageProvider
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var resultSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Declared outside the try so the outcome can be reported after the scan unwinds.
         ExceptionDispatchInfo? failure = null;
         try
         {
@@ -731,8 +658,6 @@ public class WebDavStorageProvider : IStorageProvider
         }
         catch (Exception ex)
         {
-            // Previously swallowed here, which turned every listing failure into an empty list and
-            // left the cache refill with nothing to download and nothing in the log to explain it.
             failure = ExceptionDispatchInfo.Capture(ex);
         }
 
@@ -745,8 +670,7 @@ public class WebDavStorageProvider : IStorageProvider
                 folderSource.Name, Screen_Painter.Services.Logging.LogRedactor.Url(folderSource.PathOrUrl), result.Count);
         }
 
-        // Only a complete, non-empty walk is worth remembering. Caching an empty or partial result
-        // would hide pictures added after a transient failure for the whole TTL.
+        // Caching an empty or partial walk would hide pictures for the whole TTL after a transient failure.
         if (failure == null && result.Count > 0)
             StoreImageIndex(indexKey, result);
 
@@ -758,6 +682,7 @@ public class WebDavStorageProvider : IStorageProvider
             ? NormalizeWebDavUrl(folderSource.PathOrUrl)
             : folderSource.Id + "|" + NormalizeWebDavUrl(folderSource.PathOrUrl);
 
+    /// <summary>Over the cap, evicts expired entries first, then arbitrary others; a missed index only costs a rescan.</summary>
     private void StoreImageIndex(string indexKey, List<string> identifiers)
     {
         var now = DateTime.UtcNow;
@@ -771,8 +696,6 @@ public class WebDavStorageProvider : IStorageProvider
         if (_imageIndexCache.Count <= MaxImageIndexCacheEntries)
             return;
 
-        // Drop expired indexes first; if the cap is still exceeded, drop whichever remain until it
-        // is back under it. A missed index only costs one more scan.
         foreach (var entry in _imageIndexCache)
         {
             if (entry.Value.ExpiresUtc <= now)
@@ -840,7 +763,6 @@ public class WebDavStorageProvider : IStorageProvider
         }
         catch
         {
-            // Suppress
         }
 
         return listing;
@@ -870,9 +792,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             if (!propfind.IsSuccess)
             {
-                // The whole subtree is abandoned here. Logged, because this is the exact point
-                // where a stale credential or an expired session used to produce an empty
-                // folder listing that nothing anywhere reported.
+                // Logged because a stale credential here would otherwise look like an empty folder.
                 if (currentDepth == 0)
                 {
                     _logger.LogWarning("WebDAV list failed — HTTP {Status} {Reason} at {Url}",
@@ -965,22 +885,23 @@ public class WebDavStorageProvider : IStorageProvider
         }
         catch
         {
-            // Suppress
         }
 
         return result;
     }
 
+    /// <summary>
+    /// The per-server slot passes to the returned stream. Transient failures (no response, 408/429/5xx) retry
+    /// on a budget separate from redirects so a redirect loop can't consume both.
+    /// </summary>
     public async Task<Stream?> DownloadImageStreamAsync(FolderSource folderSource, string imageIdentifier, CancellationToken ct = default)
     {
         var semaphore = GetServerSemaphore(imageIdentifier);
         await semaphore.WaitAsync(ct);
 
-        // True while this method owns a slot on the per-server semaphore. Ownership moves to the
-        // returned stream once the body starts, and is given up around a retry backoff so another
-        // download to the same server is not stuck behind a request that is not even on the wire.
         bool semaphoreHeld = true;
 
+        // Releases the server slot during the delay so other downloads aren't stuck behind an idle retry.
         async Task BackoffAsync()
         {
             semaphore.Release();
@@ -1002,8 +923,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             var accountOrigin = GetAccountOrigin(folderSource);
 
-            // The identifier came from a listing, so its host is server-chosen. Fetching a foreign
-            // one would hand this account's Basic credentials to whatever host the listing named.
+            // The identifier's host is server-chosen; never send this account's credentials to a foreign one.
             if (!WebDavHrefPolicy.IsSameOrigin(accountOrigin, imageIdentifier))
             {
                 _logger.LogWarning("Refused WebDAV download outside the account's origin — {Url}", imageIdentifier);
@@ -1021,9 +941,8 @@ public class WebDavStorageProvider : IStorageProvider
             {
                 ct.ThrowIfCancellationRequested();
 
-                // A request that has been sent cannot be sent again, so every attempt gets a new one.
+                // HttpRequestMessage can't be resent, so each attempt needs a fresh one.
                 using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
-                // Only forward Basic auth within the account's own origin.
                 bool sameOrigin = WebDavHrefPolicy.IsSameOrigin(accountOrigin, currentUrl);
                 if (sameOrigin)
                     AddBasicAuth(request, username, password);
@@ -1039,9 +958,6 @@ public class WebDavStorageProvider : IStorageProvider
                 }
                 catch (Exception ex)
                 {
-                    // A request that never produced a response — a dropped pooled connection or a
-                    // timeout — is worth repeating, but only within its own small budget. Redirects
-                    // have theirs, so a redirect loop cannot eat the retries as well.
                     if (retries >= MaxTransientRetries)
                     {
                         throw new HttpRequestException(
@@ -1085,10 +1001,8 @@ public class WebDavStorageProvider : IStorageProvider
 
                 if (response.IsSuccessStatusCode)
                 {
-                    // The response is handed to the caller owned by the stream, so disposing the
-                    // stream releases the connection. Returning the bare content stream left the
-                    // HttpResponseMessage alive for the life of the process, pinning a pooled
-                    // connection per download until the server aborted it.
+                    // The stream owns the response and the server slot, so disposing it frees the pooled
+                    // connection and the slot once the caller has read the body.
                     Stream contentStream;
                     try
                     {
@@ -1100,8 +1014,6 @@ public class WebDavStorageProvider : IStorageProvider
                         throw;
                     }
 
-                    // The body is transferred after this method returns, so the per-server slot
-                    // travels with the stream and is released when the caller disposes it.
                     var downloadStream = new DownloadResponseStream(contentStream, response, semaphore);
                     semaphoreHeld = false;
                     return downloadStream;
@@ -1122,7 +1034,6 @@ public class WebDavStorageProvider : IStorageProvider
                 }
                 catch
                 {
-                    // Body is optional context; the status code alone is already diagnostic.
                 }
 
                 response.Dispose();
@@ -1149,8 +1060,6 @@ public class WebDavStorageProvider : IStorageProvider
         }
         catch (Exception ex)
         {
-            // Never silent again: a timeout, a transport abort and a malformed URL all land here,
-            // and all three used to leave the caller with a null and the log with nothing.
             _logger.LogWarning(ex, "WebDAV download failed for {Url} — {Type}: {Message}",
                 imageIdentifier, ex.GetType().Name, ex.Message);
         }
@@ -1171,10 +1080,7 @@ public class WebDavStorageProvider : IStorageProvider
                code >= 500;
     }
 
-    /// <summary>
-    /// First line of an error response, shortened. Servers answer a failed WebDAV GET with an HTML
-    /// or XML error page, and its opening words are what separate a rate limit from a bad path.
-    /// </summary>
+    /// <summary>A failed GET usually returns an error page whose opening words distinguish e.g. a rate limit from a bad path.</summary>
     private static string SummarizeBody(string body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -1188,9 +1094,8 @@ public class WebDavStorageProvider : IStorageProvider
     }
 
     /// <summary>
-    /// Keeps the owning response alive until the caller is finished with the body, then disposes it.
-    /// It also owns the per-server semaphore slot the download was started with: the slot must stay
-    /// held for the whole body transfer, and only this type knows when the caller is done with it.
+    /// Keeps the response alive until the caller finishes the body, and holds the per-server slot for the
+    /// whole transfer since only this type knows when the caller is done.
     /// </summary>
     private sealed class DownloadResponseStream : Stream
     {
@@ -1239,8 +1144,7 @@ public class WebDavStorageProvider : IStorageProvider
                 }
                 finally
                 {
-                    // Released even when disposal throws: a lost slot would silently shrink this
-                    // server's download concurrency for the rest of the process's life.
+                    // Always release: a lost slot would permanently shrink this server's concurrency.
                     _semaphore.Release();
                 }
             }

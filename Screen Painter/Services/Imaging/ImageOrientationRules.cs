@@ -1,20 +1,17 @@
 namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
-/// EXIF orientation as pure arithmetic: which stored orientations turn the pixels sideways and how
-/// far a decoded bitmap must be rotated. Rotations 5 and 7 are also mirrored by definition, but this
-/// rule set only rotates them, which is the case the app hits.
+/// EXIF orientation as pure arithmetic. Mirrored orientations are only rotated, never flipped,
+/// which covers the cases the app actually hits.
 /// </summary>
 public static class ImageOrientationRules
 {
-    /// <summary>EXIF orientation 1: stored upright, no transform needed.</summary>
     public const int Normal = 1;
 
-    /// <summary>True when the orientation swaps the bitmap's sides (the 90 and 270 degree values).</summary>
+    /// <summary>True for EXIF 5-8, the 90/270-degree orientations that swap width and height.</summary>
     public static bool SwapsDimensions(int orientation)
         => orientation is 5 or 6 or 7 or 8;
 
-    /// <summary>The picture's display size once its orientation is applied.</summary>
     public static (int Width, int Height) ApplyToSize(int width, int height, int orientation)
         => SwapsDimensions(orientation) ? (height, width) : (width, height);
 

@@ -7,6 +7,10 @@ using Screen_Painter.Services;
 
 namespace Screen_Painter.Platforms.Android;
 
+/// <summary>
+/// Detects Home presses via the "homekey" reason on ACTION_CLOSE_SYSTEM_DIALOGS and hands them to the
+/// foreground service.
+/// </summary>
 public class HomeKeyReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
@@ -19,7 +23,7 @@ public class HomeKeyReceiver : BroadcastReceiver
         if (reason != "homekey") return;
 
         var log = AndroidLog.For<HomeKeyReceiver>();
-        // High-frequency event (every press of Home): Debug keeps the log file useful.
+        // Fires on every Home press, so Debug keeps the log file readable.
         log.LogDebug("Home key pressed — forwarding to foreground service");
 
         if (!WallpaperForegroundService.NotifyHomeKeyEvent())

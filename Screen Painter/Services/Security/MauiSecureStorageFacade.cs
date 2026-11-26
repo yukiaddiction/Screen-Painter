@@ -3,7 +3,6 @@ using Microsoft.Maui.Storage;
 
 namespace Screen_Painter.Services.Security;
 
-/// <summary>The platform implementation of <see cref="ISecureStorageFacade"/>.</summary>
 public sealed class MauiSecureStorageFacade : ISecureStorageFacade
 {
     public static MauiSecureStorageFacade Instance { get; } = new();

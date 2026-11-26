@@ -9,8 +9,8 @@ namespace Screen_Painter
     public class MainActivity : MauiAppCompatActivity
     {
         /// <summary>
-        /// Routes the Storage Access Framework folder picker result to the picker that started it.
-        /// The persistable URI grant can only be taken from the result intent, which arrives here.
+        /// Forwards the SAF folder-picker result to the picker: the persistable URI grant can only be
+        /// taken from the result intent, which only the activity receives.
         /// </summary>
         protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
         {

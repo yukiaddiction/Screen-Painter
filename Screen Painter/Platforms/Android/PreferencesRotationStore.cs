@@ -6,14 +6,8 @@ using Screen_Painter.Services.Scheduling;
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// Keeps the rotation gate's last-rotation timestamps in Android preferences, so the foreground
-/// service resumes the collection's cadence after a restart or an app update.
-///
-/// <para>
-/// Every call is defensive: the store is constructed during service start-up, and a preferences
-/// fault must never stop the service from starting. A missing or unreadable entry simply means
-/// "never rotated", which is the old behaviour.
-/// </para>
+/// Persists last-rotation times so cadence survives service restarts and app updates. Every call
+/// swallows faults: a preferences error must never stop the service starting; a bad entry means "never rotated".
 /// </summary>
 public sealed class PreferencesRotationStore : IRotationStore
 {
@@ -49,7 +43,7 @@ public sealed class PreferencesRotationStore : IRotationStore
         }
         catch (Exception)
         {
-            // Losing the persisted cadence only means the next start may rotate once early.
+            // Worst case the next start rotates once early.
         }
     }
 

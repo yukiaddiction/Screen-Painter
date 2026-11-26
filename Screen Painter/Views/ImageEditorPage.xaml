@@ -20,11 +20,10 @@
                 <Label Text="Drag to move · pinch to zoom" Style="{StaticResource MaterialHeaderSub}" />
             </VerticalStackLayout>
         </Grid>
-        <!-- Live Framing Canvas Visualizer (mirrors device screen framing) -->
         <Border Grid.Row="1" Style="{StaticResource PreviewCanvasBorder}" Margin="{StaticResource EditorCanvasMargin}"
                 AutomationProperties.IsInAccessibleTree="True" SemanticProperties.Description="Framing preview">
             <Grid>
-                <!-- Ghost layer: full picture, dimmed, unclipped — shows what extends beyond the screen -->
+                <!-- Dimmed and unclipped to show what extends beyond the screen. -->
                 <Image Source="{Binding PreviewImageSource}" Aspect="Fill" Opacity="0.35"
                        AutomationProperties.IsInAccessibleTree="False"
                        HorizontalOptions="Center" VerticalOptions="Center"
@@ -32,7 +31,7 @@
                        TranslationX="{Binding PreviewOffsetX}" TranslationY="{Binding PreviewOffsetY}"
                        IsVisible="{Binding HasGhost}" InputTransparent="True" />
 
-                <!-- Screen-shaped clipped frame: full bitmap at true extent + proportional offsets, exactly like the applied wallpaper -->
+                <!-- Sized and offset exactly like the applied wallpaper, so the preview matches the result. -->
                 <Grid HorizontalOptions="Center" VerticalOptions="Center"
                       WidthRequest="{Binding PreviewFrameWidth}" HeightRequest="{Binding PreviewFrameHeight}"
                       IsClippedToBounds="True" BackgroundColor="Black">
@@ -51,7 +50,6 @@
                            TextColor="White" Opacity="0.6" IsVisible="{Binding ShowPlaceholder}" />
                 </Grid>
 
-                <!-- Accent outline marking the applied screen area -->
                 <Border HorizontalOptions="Center" VerticalOptions="Center"
                         WidthRequest="{Binding PreviewFrameWidth}" HeightRequest="{Binding PreviewFrameHeight}"
                         Stroke="{AppThemeBinding Light={StaticResource LightAccent}, Dark={StaticResource DarkAccent}}"
@@ -60,7 +58,6 @@
                 <Label Text="Non-Destructive framing preview (Original file unmodified)" 
                        Style="{StaticResource SmallCaptionLabel}" HorizontalOptions="Center" VerticalOptions="End" Margin="0,0,0,12" />
 
-                <!-- Touch control overlay: drag to move, pinch to zoom -->
                 <Grid BackgroundColor="Transparent">
                     <Grid.GestureRecognizers>
                         <PanGestureRecognizer PanUpdated="OnPreviewPanUpdated" />
@@ -70,12 +67,10 @@
             </Grid>
         </Border>
 
-        <!-- Adjustment Controls -->
         <Border Grid.Row="2" Style="{StaticResource MaterialSection}" Padding="{StaticResource CardPadding}">
             <VerticalStackLayout Spacing="{StaticResource GroupSpacing}">
                 <Label Text="Framing Parameters" Style="{StaticResource MaterialRowTitle}" />
 
-                <!-- Scale Slider -->
                 <Grid ColumnDefinitions="Auto, *, Auto">
                     <Label Grid.Column="0" Text="Scale" 
                            TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" VerticalOptions="Center" WidthRequest="60" />
@@ -87,7 +82,6 @@
                            Style="{StaticResource SmallCaptionLabel}" WidthRequest="50" HorizontalTextAlignment="End" VerticalOptions="Center" />
                 </Grid>
 
-                <!-- Offset X Slider -->
                 <Grid ColumnDefinitions="Auto, *, Auto">
                     <Label Grid.Column="0" Text="Offset X" 
                            TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" VerticalOptions="Center" WidthRequest="60" />
@@ -99,7 +93,6 @@
                            Style="{StaticResource SmallCaptionLabel}" WidthRequest="50" HorizontalTextAlignment="End" VerticalOptions="Center" />
                 </Grid>
 
-                <!-- Offset Y Slider -->
                 <Grid ColumnDefinitions="Auto, *, Auto">
                     <Label Grid.Column="0" Text="Offset Y" 
                            TextColor="{AppThemeBinding Light={StaticResource LightPrimaryText}, Dark={StaticResource DarkPrimaryText}}" VerticalOptions="Center" WidthRequest="60" />

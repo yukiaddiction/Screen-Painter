@@ -11,56 +11,24 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Screen_Painter.Services.Storage;
 
 /// <summary>
-/// The read/write policy for one JSON document file.
-///
-/// <para>
-/// The flags are per store on purpose. A cache may treat every bad read as "nothing cached", while a
-/// file holding user data must never let a save overwrite contents that could not be read. The store
-/// implements both rules; the caller has to state which one its file needs instead of inheriting a
-/// default by accident.
-/// </para>
+/// Flags are <c>required</c> so each caller states its policy: a cache may treat bad reads as empty, but a
+/// user-data file must set <c>BlockSaveAfterFailedLoad</c> so a save never overwrites contents it couldn't read.
 /// </summary>
 public sealed class JsonDocumentStoreOptions
 {
-    /// <summary>
-    /// When set, a file that is not valid JSON is moved aside as
-    /// <c>name.corrupt-yyyyMMddHHmmss</c> before the load reports "no document". When clear, the file
-    /// is left in place and the next save replaces it.
-    /// </summary>
     public required bool QuarantineOnCorruptJson { get; init; }
 
-    /// <summary>
-    /// When set, a read that failed for a reason other than corruption latches the store shut: every
-    /// save throws until a later load succeeds. When clear, saves are allowed — correct only for a
-    /// file whose loss is not data loss (a regenerable cache).
-    /// </summary>
     public required bool BlockSaveAfterFailedLoad { get; init; }
 
-    /// <summary>Whether the file is written for a person to read or compact for the app.</summary>
     public required bool Indented { get; init; }
 
-    /// <summary>
-    /// How many timestamped quarantine copies of the file are kept before the oldest is pruned.
-    /// </summary>
     public int QuarantineRetention { get; init; } = 3;
 }
 
 /// <summary>
-/// One JSON document persisted in one file, with an explicit failure policy.
-///
-/// <para>
-/// Three bad reads are kept apart here because conflating them loses data: a missing file really is
-/// "no document"; a file that is not JSON is corrupt and is either quarantined or left for the next
-/// save, depending on <see cref="JsonDocumentStoreOptions.QuarantineOnCorruptJson"/>; a file that
-/// cannot be read at all is an error that must reach the caller and, when configured, must block the
-/// next save so the unread contents are not overwritten.
-/// </para>
-///
-/// <para>
-/// No MAUI dependency, so it compile-links into the unit-test assembly with an
-/// <see cref="IFileStore"/> double and the policy is asserted directly. Writes reuse the same
-/// temporary-file + atomic-replace sequence as <see cref="JsonFileRepository"/>.
-/// </para>
+/// One JSON file with distinct failure handling: missing = no document; invalid JSON = corrupt (quarantined
+/// or left for the next save); unreadable = rethrown and, if configured, blocks saves so data isn't overwritten.
+/// Kept MAUI-free so unit tests can drive it with an <see cref="IFileStore"/> double.
 /// </summary>
 public sealed class JsonDocumentStore<T>
     where T : class
@@ -72,12 +40,6 @@ public sealed class JsonDocumentStore<T>
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
-    /// <summary>
-    /// Set when the last read failed for a reason that is not corruption. When
-    /// <see cref="JsonDocumentStoreOptions.BlockSaveAfterFailedLoad"/> is set, writes are refused
-    /// while it remains set: the file still holds data nobody could read, and overwriting it would
-    /// destroy it for good.
-    /// </summary>
     private bool _loadFailed;
 
     public JsonDocumentStore(
@@ -98,16 +60,7 @@ public sealed class JsonDocumentStore<T>
 
     private string FileName => Path.GetFileName(_filePath);
 
-    /// <summary>
-    /// Reads the whole document.
-    ///
-    /// <para>
-    /// Returns <c>null</c> when the file does not exist (or holds JSON <c>null</c>), which is a real
-    /// "nothing stored yet" answer. A corrupt file also yields <c>null</c>, after the configured
-    /// quarantine. A read that fails for any other reason is rethrown, because "unreadable" must
-    /// never look like "empty".
-    /// </para>
-    /// </summary>
+    /// <summary>Null for a missing or corrupt file; any other read failure is rethrown so "unreadable" never looks like "empty".</summary>
     public async Task<T?> LoadAsync()
     {
         await _semaphore.WaitAsync().ConfigureAwait(false);
@@ -136,8 +89,7 @@ public sealed class JsonDocumentStore<T>
         }
         catch (Exception ex)
         {
-            // Unreadable is not empty. Latch the failure so a save cannot overwrite data that still
-            // exists, and let the caller see the error instead of an innocent "no document".
+            // Latch so a later save can't overwrite data that still exists but couldn't be read.
             _loadFailed = true;
             _logger.LogError(ex, "Failed to read {FileName}; its contents are left untouched", FileName);
             throw;
@@ -161,13 +113,8 @@ public sealed class JsonDocumentStore<T>
     }
 
     /// <summary>
-    /// Writes the whole document through a temporary file and an atomic replace.
-    ///
-    /// <para>
-    /// Throws <see cref="InvalidOperationException"/> when the store is latched by a failed load and
-    /// <see cref="JsonDocumentStoreOptions.BlockSaveAfterFailedLoad"/> is set. Other failures
-    /// propagate to the caller, which knows whether a lost write matters.
-    /// </para>
+    /// Writes via temp file + atomic replace. Failures propagate because only the caller knows whether a lost
+    /// write matters; throws <see cref="InvalidOperationException"/> while latched by a failed load.
     /// </summary>
     public async Task SaveAsync(T document)
     {
@@ -198,8 +145,7 @@ public sealed class JsonDocumentStore<T>
             }
             catch (Exception ex)
             {
-                // File.Replace can fail on some filesystems; fall back to an overwriting move so
-                // the write still lands atomically enough.
+                // File.Replace is unsupported on some filesystems; an overwriting move is close enough.
                 _logger.LogDebug(ex, "Atomic replace of {FileName} failed; falling back to a move", FileName);
                 _files.Move(tmpPath, _filePath, overwrite: true);
             }
@@ -210,11 +156,7 @@ public sealed class JsonDocumentStore<T>
         }
     }
 
-    /// <summary>
-    /// Moves an unreadable file aside under a timestamped name, so a later write starts clean
-    /// without destroying the evidence. Copies are pruned so repeated corruption cannot fill the
-    /// app's data directory.
-    /// </summary>
+    /// <summary>Keeps the corrupt file as evidence; pruned so repeated corruption can't fill the data directory.</summary>
     private void QuarantineCorruptFile(Exception cause)
     {
         try
@@ -245,7 +187,7 @@ public sealed class JsonDocumentStore<T>
             if (string.IsNullOrEmpty(directory))
                 return;
 
-            // Names sort chronologically because the stamp is fixed-width and leading.
+            // Ordinal sort is chronological because the timestamp suffix is fixed-width.
             var stale = new List<string>(_files.ListFiles(directory, FileName + ".corrupt-*"));
             stale.Sort(StringComparer.Ordinal);
             int drop = stale.Count - _options.QuarantineRetention;

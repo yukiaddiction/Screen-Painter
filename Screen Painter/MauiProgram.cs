@@ -19,6 +19,10 @@ namespace Screen_Painter;
 
 public static class MauiProgram
 {
+    /// <summary>
+    /// Composition root. Settings must be bound and <see cref="AppConstants"/> initialised before any
+    /// registration below reads them.
+    /// </summary>
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder();
@@ -31,9 +35,8 @@ public static class MauiProgram
                 fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
             });
 
-        // Load appsettings.json. AddJsonFile looks in the process working directory, which on
-        // Android is not the app package, so the file was never found and every setting silently
-        // fell back to the C# defaults. The file is embedded in the assembly instead.
+        // Embedded rather than AddJsonFile: on Android the working directory is not the app package,
+        // so the file was never found and every setting silently fell back to the C# defaults.
         var assembly = typeof(MauiProgram).Assembly;
         var settingsResource = assembly.GetManifestResourceNames()
             .FirstOrDefault(name => name.EndsWith("appsettings.json", StringComparison.OrdinalIgnoreCase));
@@ -49,22 +52,19 @@ public static class MauiProgram
             System.Diagnostics.Debug.WriteLine("[Config] appsettings.json is not embedded; compiled defaults apply");
         }
 
-        // Register typed AppSettings
         var appSettings = new AppSettings();
         builder.Configuration.Bind(appSettings);
         builder.Services.AddSingleton(appSettings);
         AppConstants.Initialize(appSettings);
 
-        // Effective tunables, so a shipped settings file that fails to load is visible in the log
-        // instead of showing up later as a wake lock that expires early.
+        // Logged so a settings file that failed to load is visible, not discovered as an early wake-lock expiry.
         System.Diagnostics.Debug.WriteLine(
             $"[Config] WakeLock.TimeoutMs={appSettings.WakeLock.TimeoutMs}, " +
             $"RecentRotationThresholdSeconds={appSettings.WakeLock.RecentRotationThresholdSeconds}, " +
             $"PollingIntervalSeconds={appSettings.ForegroundService.PollingIntervalSeconds}");
 
-        // Register Core Security & Storage Services
-        // Explicit rather than relying on the optional constructor parameter, so a container
-        // change cannot silently leave the service without a secure-storage implementation.
+        // Registered explicitly rather than via the optional constructor parameter, so a container
+        // change cannot silently leave SecureStorageService without an implementation.
         builder.Services.AddSingleton<ISecureStorageFacade>(MauiSecureStorageFacade.Instance);
         builder.Services.AddSingleton<ISecureStorageService, SecureStorageService>();
         builder.Services.AddSingleton<ICloudAccountService, CloudAccountService>();
@@ -72,7 +72,6 @@ public static class MauiProgram
         builder.Services.AddSingleton<IStorageProvider, WebDavStorageProvider>();
         builder.Services.AddSingleton<IStorageProvider, OAuthStorageProvider>();
         
-        // Register Cache Manager & Collection Scheduler Engine
         builder.Services.AddSingleton<IRecentImageHistory>(sp => new RecentImageHistory(
             System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "recent_images.json"),
             sp.GetRequiredService<ILogger<RecentImageHistory>>(),
@@ -88,20 +87,16 @@ public static class MauiProgram
         builder.Services.AddSingleton<IGalleryManifestStore, GalleryManifestStore>();
         builder.Services.AddSingleton<IUpdateCheckService, UpdateCheckService>();
 
-        // View-model ports. Singletons on purpose: the permission walkthrough must run once per
-        // process and the background-service launcher keeps one process-wide start flag, so a
-        // fresh instance per view model would duplicate the prompt and the start attempt.
+        // Singletons on purpose: the permission walkthrough runs once per process and the launcher
+        // keeps a process-wide start flag; per-view-model instances would repeat both.
         builder.Services.AddSingleton<IDialogService, ShellDialogService>();
         builder.Services.AddSingleton<IPermissionService, DefaultPermissionService>();
         builder.Services.AddSingleton<IBackgroundRotationLauncher, BackgroundRotationLauncher>();
 
-        // The local folder picker is platform code: it owns ACTION_OPEN_DOCUMENT_TREE and the
-        // persistable URI grant the collection stores for a local folder.
 #if ANDROID
         builder.Services.AddSingleton<ILocalFolderPicker, Platforms.Android.AndroidLocalFolderPicker>();
 #endif
 
-        // Smart auto-framing: face-aware placement resolved for the device's real screen.
         builder.Services.AddSingleton(AppConstants.CreateAutoFramingOptions());
         builder.Services.AddSingleton(sp => new FaceDetectionCache(
             System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.AppDataDirectory, "face_detections.json"),
@@ -110,14 +105,11 @@ public static class MauiProgram
             AppConstants.AutoFramingMaxCacheEntries));
         builder.Services.AddSingleton<IAutoFramingService, AutoFramingService>();
 
-        // Register Logging Services
         builder.Services.AddSingleton<LogService>();
 
-        // Platform Wallpaper Service DI
         builder.Services.AddSingleton<IWallpaperService, Platforms.Android.WallpaperServiceAndroid>();
         builder.Services.AddSingleton<IFaceDetector, Platforms.Android.FaceDetectorAndroid>();
 
-        // Register ViewModels
         builder.Services.AddTransient<CollectionsViewModel>();
         builder.Services.AddTransient<CollectionDetailViewModel>();
         builder.Services.AddTransient<CollectionGalleryViewModel>();
@@ -127,7 +119,6 @@ public static class MauiProgram
         builder.Services.AddTransient<LogViewerViewModel>();
         builder.Services.AddTransient<ImageViewerViewModel>();
 
-        // Register Views
         builder.Services.AddTransient<CollectionsPage>();
         builder.Services.AddTransient<CollectionDetailPage>();
         builder.Services.AddTransient<CollectionGalleryPage>();

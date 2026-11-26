@@ -88,7 +88,6 @@ public class CollectionScheduler : JsonFileRepository, ICollectionScheduler
             if (!c.IsEnabled) return false;
             if (c.Target != TargetScreen.Both && c.Target != target) return false;
 
-            // One rule for day, time-of-day and overnight windows, shared with the unit tests.
             return SchedulePolicy.IsWithinSchedule(
                 c.IsScheduleEnabled, c.ScheduleDays, c.ScheduleStartTime, c.ScheduleEndTime, now);
         });

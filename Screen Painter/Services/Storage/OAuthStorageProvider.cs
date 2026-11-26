@@ -22,10 +22,6 @@ public class OAuthStorageProvider : IStorageProvider
     private readonly ISecureStorageService _secureStorage;
     private readonly ILogger<OAuthStorageProvider> _logger;
 
-    /// <summary>
-    /// Ceiling on one buffered download. The bytes are finally buffered in memory, so an endpoint
-    /// that answers with a gigabyte must not be able to exhaust the device.
-    /// </summary>
     private const long MaxDownloadBytes = 32L * 1024 * 1024;
 
     private static readonly HttpClient HttpClient = new(new SocketsHttpHandler
@@ -48,9 +44,7 @@ public class OAuthStorageProvider : IStorageProvider
     {
         try
         {
-            // A state value binds the callback to this authorization attempt, so a callback the
-            // app did not ask for cannot be replayed at it. Only a *different* state is rejected,
-            // so authorization servers that do not echo the parameter keep working.
+            // State blocks replayed callbacks; a missing echo is tolerated for servers that don't return it.
             var state = CreateState();
             var authorizeUrl = AppendState(new Uri(authUrl), state);
 
@@ -110,8 +104,7 @@ public class OAuthStorageProvider : IStorageProvider
             if (response.IsSuccessStatusCode)
             {
                 var content = await response.Content.ReadAsStringAsync(ct);
-                // The listing chooses the download URLs, so only the ones on the account's own
-                // origin could ever be fetched with this token; drop the rest before offering them.
+                // The listing picks the URLs; drop any we'd refuse to send the token to anyway.
                 var identifiers = ParseIdentifiersFromJson(content)
                     .Where(id => OAuthHostPolicy.IsAllowed(allowedOrigin, id))
                     .ToList();
@@ -120,7 +113,7 @@ public class OAuthStorageProvider : IStorageProvider
             }
             else if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
             {
-                // Without this, an expired token looked exactly like an empty account.
+                // Otherwise an expired token looks exactly like an empty account.
                 _logger.LogWarning("OAuth listing rejected — HTTP {Status}. The account needs to be re-authenticated.",
                     (int)response.StatusCode);
             }
@@ -151,8 +144,7 @@ public class OAuthStorageProvider : IStorageProvider
 
             var allowedOrigin = OAuthHostPolicy.GetAllowedOrigin(folderSource.PathOrUrl);
 
-            // The identifier came from a listing, so its host is server-chosen. Sending the token
-            // to anything but the account's own origin would hand the credential to that host.
+            // The identifier's host is server-chosen; never hand the token to a foreign origin.
             if (!OAuthHostPolicy.IsAllowed(allowedOrigin, imageIdentifier))
             {
                 _logger.LogWarning("Refused OAuth download outside the account's origin — {Url}", imageIdentifier);
@@ -167,10 +159,7 @@ public class OAuthStorageProvider : IStorageProvider
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
 
-            // The caller consumes the returned stream AFTER this method returns, so the
-            // bytes must be buffered while the response is still alive. Returning
-            // response.Content's stream handed back a stream that this method's own
-            // `using` disposed on exit, so every OAuth image download failed on first read.
+            // Buffer before returning: the response (and its content stream) is disposed on exit.
             using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
 
             if (response.IsSuccessStatusCode)
@@ -187,8 +176,6 @@ public class OAuthStorageProvider : IStorageProvider
 
             if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
             {
-                // Silently returning null here is what made an expired token look like an empty
-                // gallery; say what happened and what fixes it.
                 _logger.LogWarning("OAuth download rejected — HTTP {Status}. The account needs to be re-authenticated.",
                     (int)response.StatusCode);
             }
@@ -210,9 +197,8 @@ public class OAuthStorageProvider : IStorageProvider
     }
 
     /// <summary>
-    /// Buffers at most <paramref name="maxBytes"/> of the body and returns <c>null</c> when the
-    /// server sends more. The declared Content-Length is not trusted, so the ceiling is enforced
-    /// while reading rather than checked once up front.
+    /// Returns null past <paramref name="maxBytes"/> so a huge response can't exhaust memory. Enforced while
+    /// reading because the declared Content-Length isn't trusted.
     /// </summary>
     private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, long maxBytes, CancellationToken ct)
     {

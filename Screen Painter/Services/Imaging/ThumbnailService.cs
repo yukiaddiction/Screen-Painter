@@ -30,12 +30,6 @@ public class ThumbnailService : IThumbnailService
     private readonly SemaphoreSlim _jobLimiter;
     private readonly Dictionary<string, DateTime> _lastSizeChecks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan SizeCheckInterval = TimeSpan.FromMinutes(1);
-
-    /// <summary>
-    /// How stale a cache file's timestamp may get before a hit rewrites it. Eviction orders by that
-    /// timestamp, so it is the cache's recency clock; rewriting it on every tile would turn a scroll
-    /// into hundreds of metadata writes, and one write a minute is enough to keep the order honest.
-    /// </summary>
     private static readonly TimeSpan CacheTouchInterval = TimeSpan.FromMinutes(1);
     private readonly object _sizeCheckLock = new();
 
@@ -63,9 +57,8 @@ public class ThumbnailService : IThumbnailService
     }
 
     /// <summary>
-    /// The file name for one picture's cached copy. The folder is part of the key because the same
-    /// identifier can exist in two accounts (or two local folders), and the source's last-write time
-    /// is part of it so an edited picture never keeps showing its old thumbnail.
+    /// Hashes folder + identifier + source last-write time: the same identifier can exist in two
+    /// accounts, and an edited local picture must not keep its old thumbnail.
     /// </summary>
     private static string GetCacheKey(FolderSource folder, string identifier)
     {
@@ -77,7 +70,7 @@ public class ThumbnailService : IThumbnailService
         }
         catch
         {
-            // Unreadable local file — fall back to the identifier alone rather than failing the cache.
+            // Unreadable file: key on the identifier alone rather than failing the cache.
         }
 
         return ImageKey.Compute($"{folder.Id}|{identifier}|{lastModifiedTicks}");
@@ -117,6 +110,10 @@ public class ThumbnailService : IThumbnailService
         }
     }
 
+    /// <summary>
+    /// Display size read from the header only, with EXIF 90/270 rotation applied; otherwise the
+    /// auto-framing gate would see a portrait photo stored as landscape pixels as landscape.
+    /// </summary>
     public (int Width, int Height)? GetImageDimensions(string path)
     {
 #if ANDROID
@@ -127,9 +124,7 @@ public class ThumbnailService : IThumbnailService
 
             var boundsOptions = new Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
 
-            // A local picture arrives either as a real filesystem path or as a content:// URI from
-            // the system picker, and only the path form can be handed to DecodeFile. Reading the
-            // header off a stream covers both, and stays bounds-only so no pixels are decoded.
+            // DecodeStream rather than DecodeFile so content:// URIs work too.
             using (var stream = OpenReadStream(path))
             {
                 if (stream == null)
@@ -141,9 +136,6 @@ public class ThumbnailService : IThumbnailService
             if (boundsOptions.OutWidth <= 0 || boundsOptions.OutHeight <= 0)
                 return null;
 
-            // The header reports the stored (usually landscape) size. At 90/270 degrees the picture
-            // displays rotated, so its usable size has the sides swapped; without this the
-            // auto-framing gate compares a portrait picture against a landscape shape.
             int orientation;
             using (var stream = OpenReadStream(path))
             {
@@ -164,10 +156,7 @@ public class ThumbnailService : IThumbnailService
     }
 
 #if ANDROID
-    /// <summary>
-    /// Opens a picture for header-only reading, whichever form its identifier takes. Returns
-    /// <c>null</c> rather than throwing, so callers treat an unreadable picture as "unknown size".
-    /// </summary>
+    /// <summary>Opens a path or content URI; returns <c>null</c> instead of throwing so callers treat it as "unknown size".</summary>
     private static Stream? OpenReadStream(string path)
     {
         try
@@ -204,7 +193,7 @@ public class ThumbnailService : IThumbnailService
 
     public Task<string?> GetOrCreatePreviewAsync(FolderSource folder, string identifier, CancellationToken ct = default)
     {
-        // Local originals are already on disk — use them directly at full resolution, zero copies.
+        // Local originals are already on disk, so they are served as is without a cached copy.
         if (folder.Type == StorageType.Local && File.Exists(identifier))
         {
             return Task.FromResult<string?>(identifier);
@@ -219,6 +208,10 @@ public class ThumbnailService : IThumbnailService
             ct);
     }
 
+    /// <summary>
+    /// Cache hit, or download + downscale under the parallel-job limiter. The existence check is
+    /// repeated after acquiring the limiter because another job may have produced the file meanwhile.
+    /// </summary>
     private async Task<string?> GetOrCreateScaledAsync(
         FolderSource folder,
         string identifier,
@@ -252,8 +245,7 @@ public class ThumbnailService : IThumbnailService
             if (provider == null)
                 return null;
 
-            // One unique name per job: two tiles for the same picture used to share a single ".tmp"
-            // file, so one job could delete the file the other was still writing.
+            // Unique per job so two tiles for the same picture never delete each other's temp file.
             var tmpPath = destPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -285,7 +277,6 @@ public class ThumbnailService : IThumbnailService
                 }
                 catch
                 {
-                    // Ignore temp cleanup failures
                 }
             }
         }
@@ -313,6 +304,7 @@ public class ThumbnailService : IThumbnailService
         if (boundsOptions.OutWidth <= 0 || boundsOptions.OutHeight <= 0)
             return false;
 
+        // Largest power-of-two subsample that still leaves both sides at least maxPixels.
         int sampleSize = 1;
         int halfWidth = boundsOptions.OutWidth / 2;
         int halfHeight = boundsOptions.OutHeight / 2;
@@ -326,13 +318,11 @@ public class ThumbnailService : IThumbnailService
         if (decoded == null)
             return false;
 
-        // Cameras store portrait photos as landscape pixels plus an EXIF orientation tag, so the
-        // thumbnail has to be rotated before it is written or every portrait picture shows sideways.
+        // Bake in the EXIF rotation, or portrait camera photos come out sideways.
         var bitmap = ImageOrientation.Apply(decoded, ImageOrientation.ReadFile(sourcePath));
 
-        // Compressed to a private temporary name and moved into place only once it is complete: a
-        // failed compression used to leave a truncated JPEG at the final name, which File.Exists then
-        // served as a valid thumbnail forever.
+        // Write to a temp name and move into place, so a failed compress never leaves a truncated
+        // JPEG that File.Exists would treat as a valid cache hit forever.
         var outputPath = destPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
         try
@@ -355,7 +345,6 @@ public class ThumbnailService : IThumbnailService
             }
             catch
             {
-                // Ignore temp cleanup failures
             }
 
             bitmap.Recycle();
@@ -367,6 +356,10 @@ public class ThumbnailService : IThumbnailService
 #endif
     }
 
+    /// <summary>
+    /// Throttled to once per minute per directory, and run off-thread so eviction never blocks a job
+    /// holding the limiter.
+    /// </summary>
     private void ScheduleCacheLimitEnforcement(string dirName, long limitBytes)
     {
         lock (_sizeCheckLock)
@@ -377,15 +370,12 @@ public class ThumbnailService : IThumbnailService
             _lastSizeChecks[dirName] = now;
         }
 
-        // Run eviction on a background thread so the file enumeration/deletion never
-        // blocks the thumbnail job pipeline (the _jobLimiter semaphore holder).
         _ = Task.Run(() => EnforceCacheLimit(dirName, limitBytes));
     }
 
     /// <summary>
-    /// Marks a cache file as just used. Eviction reads this timestamp to decide what is cold, and
-    /// without a touch on a hit it would only know how long ago each file was <i>created</i> — so a
-    /// thumbnail shown on every scroll was evicted long before ones nobody had opened.
+    /// Refreshes the last-write time that eviction uses as its recency clock (LRU, not creation order).
+    /// Rate-limited to once a minute per file so scrolling doesn't turn into hundreds of metadata writes.
     /// </summary>
     private static void TouchCacheFile(string path)
     {
@@ -398,7 +388,7 @@ public class ThumbnailService : IThumbnailService
         }
         catch
         {
-            // A cache hit must not fail because its recency stamp could not be refreshed.
+            // A cache hit must not fail just because its recency stamp could not be refreshed.
         }
     }
 
@@ -420,9 +410,7 @@ public class ThumbnailService : IThumbnailService
             if (totalSize <= limitBytes)
                 return;
 
-            // Oldest first by recency, not by creation: a thumbnail that is still being served (its
-            // timestamp is refreshed on every hit) must outlive one that was generated once and
-            // never looked at again. Creation order kept the newest files forever, however cold.
+            // Least recently used first; TouchCacheFile keeps served files' timestamps fresh.
             allFiles.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
             int evicted = 0;
             foreach (var file in allFiles)
@@ -435,7 +423,7 @@ public class ThumbnailService : IThumbnailService
                 }
                 catch (IOException)
                 {
-                    // File in use by a concurrent job — skip it this round.
+                    // In use by a concurrent job; skip it this round.
                 }
                 if (totalSize <= limitBytes)
                     break;

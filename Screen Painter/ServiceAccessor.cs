@@ -3,19 +3,14 @@ using System;
 namespace Screen_Painter;
 
 /// <summary>
-/// Composition-root bridge for the components Android constructs itself — broadcast receivers and
-/// the foreground service. Those entry points have no constructor the app owns, so they are the one
-/// place allowed to look services up statically. Pages, view models and services take their
-/// dependencies through constructors instead.
+/// Service lookup for components Android constructs itself (broadcast receivers, the foreground
+/// service), which cannot take constructor injection. Everything else should use constructors.
 /// </summary>
 public static class ServiceAccessor
 {
     private static IServiceProvider? _serviceProvider;
 
-    /// <summary>
-    /// Handed the container once by <c>MauiProgram</c>. A second call is a composition error: it
-    /// would silently swap the provider the OS-owned components already resolve from.
-    /// </summary>
+    /// <summary>A second call throws: it would silently swap the provider OS-owned components already use.</summary>
     public static void Initialize(IServiceProvider serviceProvider)
     {
         ArgumentNullException.ThrowIfNull(serviceProvider);

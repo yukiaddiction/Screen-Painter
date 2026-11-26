@@ -11,22 +11,19 @@ using Screen_Painter.Services.Storage;
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// Android implementation of <see cref="ILocalFolderPicker"/>: ACTION_OPEN_DOCUMENT_TREE with a
-/// persisted read grant. The tree URI is what the collection stores, so the permission survives a
-/// restart and no filesystem path has to be resolved (which scoped storage cannot guarantee).
+/// SAF tree picker with a persisted read grant. The collection stores the tree URI rather than a
+/// filesystem path, which scoped storage can't guarantee, and the grant survives restarts.
 /// </summary>
 public sealed class AndroidLocalFolderPicker : ILocalFolderPicker
 {
-    /// <summary>Request code MainActivity uses to route the picker result back here.</summary>
     internal const int RequestCode = 0x5A07;
 
-    // One pick at a time: the picker is a foreground activity, so a second pick cannot be started
-    // before the first result arrives.
     private static TaskCompletionSource<LocalFolderPickResult>? _pending;
 
     public Task<LocalFolderPickResult> PickFolderAsync(CancellationToken ct = default)
         => MainThread.InvokeOnMainThreadAsync(() => LaunchAsync(ct));
 
+    /// <summary>Only one pick can be outstanding; a stale pending pick is resolved as canceled.</summary>
     private static Task<LocalFolderPickResult> LaunchAsync(CancellationToken ct)
     {
         var activity = Platform.CurrentActivity;
@@ -71,8 +68,8 @@ public sealed class AndroidLocalFolderPicker : ILocalFolderPicker
     }
 
     /// <summary>
-    /// Called from <c>MainActivity.OnActivityResult</c>. Android delivers the tree URI and the grant
-    /// flags here; this is the only place that can turn them into a persisted permission.
+    /// Called from MainActivity.OnActivityResult, the only place the result intent's grant flags can be
+    /// turned into a persisted permission.
     /// </summary>
     internal static void HandleActivityResult(int requestCode, Result resultCode, Intent? data)
     {
@@ -97,8 +94,8 @@ public sealed class AndroidLocalFolderPicker : ILocalFolderPicker
                 return;
             }
 
-            // Only persist the flag the picker actually granted. Asking for a flag the provider did
-            // not return makes TakePersistableUriPermission throw SecurityException.
+            // Persist only flags actually granted: requesting one the provider didn't return makes
+            // TakePersistableUriPermission throw SecurityException.
             var readGrant = data.Flags & ActivityFlags.GrantReadUriPermission;
             if (readGrant != ActivityFlags.GrantReadUriPermission)
             {
@@ -135,7 +132,7 @@ public sealed class AndroidLocalFolderPicker : ILocalFolderPicker
         }
     }
 
-    /// <summary>The folder's own display name, falling back to the last segment of its document id.</summary>
+    /// <summary>Falls back to the last segment of the document id when the provider has no display name.</summary>
     private static string ResolveDisplayName(ContentResolver resolver, global::Android.Net.Uri treeUri)
     {
         try

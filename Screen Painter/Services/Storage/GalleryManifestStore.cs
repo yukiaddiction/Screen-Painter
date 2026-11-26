@@ -15,13 +15,12 @@ public interface IGalleryManifestStore
     void Delete(string collectionId);
 }
 
+/// <summary>
+/// Manifests are a cache (losing one costs only a rescan), so corrupt or unreadable files just mean "no
+/// manifest". Stores are cached per collection and never dropped, so in-flight saves keep one write gate.
+/// </summary>
 public class GalleryManifestStore : IGalleryManifestStore
 {
-    /// <summary>
-    /// A manifest is a cache: losing one costs a rescan, never user data. So an unreadable or
-    /// corrupt file simply means "no manifest" (the next save replaces it) and a transient read
-    /// failure does not latch saves shut. Compact on purpose — the gallery reads it, not a person.
-    /// </summary>
     private static readonly JsonDocumentStoreOptions ManifestOptions = new()
     {
         QuarantineOnCorruptJson = false,
@@ -31,9 +30,6 @@ public class GalleryManifestStore : IGalleryManifestStore
 
     private readonly ILogger<GalleryManifestStore> _logger;
 
-    // One store per manifest file, so two saves of the same collection share one write gate. Kept
-    // for the lifetime of this object: dropping the cached store on Delete would let a save still in
-    // flight race a newly created gate on the same file.
     private readonly ConcurrentDictionary<string, JsonDocumentStore<GalleryManifest>> _stores = new(StringComparer.Ordinal);
 
     public GalleryManifestStore(ILogger<GalleryManifestStore> logger)

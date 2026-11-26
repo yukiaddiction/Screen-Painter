@@ -5,17 +5,18 @@ namespace Screen_Painter.ViewModels;
 
 /// <summary>
 /// Default <see cref="IBackgroundRotationLauncher"/>: starts the Android foreground service the
-/// first time a collection becomes active. The platform call is kept out of the view model; move it
-/// to a <c>Platforms/Android</c> implementation when <c>MauiProgram</c> registers one.
+/// first time a collection becomes active.
 /// </summary>
 public sealed class BackgroundRotationLauncher : IBackgroundRotationLauncher
 {
 #if ANDROID
-    // Starting the service twice stacks OnStartCommand invocations for the same instance, so the
-    // process only needs to ask once.
     private static int _started;
 #endif
 
+    /// <summary>
+    /// Starts the service at most once per process; a second start would only stack another
+    /// OnStartCommand on the same instance.
+    /// </summary>
     public void StartIfNeeded()
     {
 #if ANDROID

@@ -25,6 +25,11 @@ using Screen_Painter.Services.Wallpaper;
 
 namespace Screen_Painter.Platforms.Android;
 
+/// <summary>
+/// Long-lived host for every rotation trigger (timer polling, screen off/on, Home key, OnVisible), so
+/// wallpaper work runs outside receivers' ~10s limit. All triggers claim rotations through the shared,
+/// persisted <see cref="Gate"/>, which lets a restarted service resume each collection's cadence.
+/// </summary>
 [Service(Name = "com.yukiaddiction.screenpainter.WallpaperForegroundService", ForegroundServiceType = ForegroundService.TypeSpecialUse)]
 public class WallpaperForegroundService : Service
 {
@@ -34,7 +39,6 @@ public class WallpaperForegroundService : Service
     private ScreenAwakeReceiver? _awakeReceiver;
     private HomeKeyReceiver? _homeKeyReceiver;
     private CancellationTokenSource? _timerCts;
-    // Guards _timerCts so the start path and the timeout path cannot interleave.
     private readonly object _timerCtsLock = new();
     private int _evaluationInProgress;
     private int _evaluationSkipCount;
@@ -42,16 +46,10 @@ public class WallpaperForegroundService : Service
     private DateTime _lastNoActiveCollectionsLog = DateTime.MinValue;
     private DateTime _lastIntervalWaitingLog = DateTime.MinValue;
     private volatile bool _onHomeScreen;
-    // Whether the screen is on and unlocked. ScreenAwakeReceiver reports only ScreenOff and
-    // UserPresent (screen on + unlocked), which is exactly the state the OnVisible poll needs.
     private volatile bool _screenOn = true;
     private HashSet<string>? _launcherPackages;
     private int _onVisibleCheckInProgress;
 
-    /// <summary>
-    /// Pending screen-off/on notifications, capacity one. A newer event replaces an older one that
-    /// has not been processed yet, so the single reader always wakes up to the current screen state.
-    /// </summary>
     private readonly Channel<bool> _screenEvents = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1)
         {
@@ -64,8 +62,6 @@ public class WallpaperForegroundService : Service
     private Task? _screenEventPump;
     private volatile bool _lastKnownActive = true;
     private static WallpaperForegroundService? _instance;
-    // Persisted, so a restarted service resumes each collection's cadence instead of treating it
-    // as "never rotated" and rotating again immediately.
     public static readonly Screen_Painter.Services.Scheduling.RotationGate Gate =
         new(new PreferencesRotationStore());
 
@@ -80,6 +76,10 @@ public class WallpaperForegroundService : Service
         RegisterHomeKeyReceiver();
     }
 
+    /// <summary>
+    /// Promotes to foreground and starts the polling loop once. Service callbacks arrive on the main
+    /// thread, so repeated starts can't race and need no extra guard.
+    /// </summary>
     [Register("onStartCommand", "(Landroid/content/Intent;II)I", "GetOnStartCommand_Landroid_content_Intent_IIHandler")]
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
@@ -98,20 +98,16 @@ public class WallpaperForegroundService : Service
         }
         catch (Exception ex)
         {
-            // StartForeground can throw (e.g. ForegroundServiceStartNotAllowedException on
-            // Android 12+). Stop cleanly and let the watchdog alarm retry later instead of
-            // crashing the whole process.
+            // E.g. ForegroundServiceStartNotAllowedException on Android 12+: stop cleanly and let the
+            // watchdog retry rather than crash the process.
             AndroidLog.For<WallpaperForegroundService>().LogError(ex, "StartForeground failed — stopping service, watchdog will retry");
             try { AlarmReceiver.Schedule(this); } catch { }
             StopSelf();
 
-            // Nothing is left to restart: the watchdog alarm is already scheduled, so asking Android
-            // to recreate this service only produced a second, duplicate start.
+            // Not sticky: the watchdog already restarts us, and a sticky restart only added a duplicate start.
             return StartCommandResult.NotSticky;
         }
 
-        // Android dispatches service callbacks on the main thread, so OnStartCommand cannot run
-        // concurrently and no duplicate-start guard is needed here.
         if (_timerCts != null && !_timerCts.IsCancellationRequested)
         {
             AndroidLog.For<WallpaperForegroundService>().LogDebug("Foreground service already running — skipping reinit");
@@ -130,9 +126,7 @@ public class WallpaperForegroundService : Service
             loopToken = _timerCts.Token;
         }
 
-        // The loop's first collection read and every trigger evaluation happen here; running
-        // it from a thread-pool thread keeps that work off the main thread that delivered this
-        // OnStartCommand (startService / boot / alarm).
+        // Keeps the loop's storage reads and evaluations off the main thread.
         _ = Task.Run(() => RunBackgroundTimerLoopAsync(loopToken));
 
         AlarmReceiver.Schedule(this);
@@ -141,10 +135,8 @@ public class WallpaperForegroundService : Service
     }
 
     /// <summary>
-    /// Called by the system when a time-limited foreground service type reaches its limit
-    /// (Android 14+). specialUse is not time-limited, but handle it defensively: stop
-    /// cleanly and schedule the watchdog alarm to restart, instead of the system throwing
-    /// ForegroundServiceDidNotStopInTimeException and crashing the app.
+    /// Defensive: specialUse isn't time-limited, but if Android 14+ ever times us out, stopping promptly
+    /// avoids a ForegroundServiceDidNotStopInTimeException crash; the watchdog restarts us.
     /// </summary>
     public override void OnTimeout(int startId)
     {
@@ -158,9 +150,8 @@ public class WallpaperForegroundService : Service
         {
             AndroidLog.For<WallpaperForegroundService>().LogWarning("Foreground service timeout reached (startId: {StartId}) — stopping and scheduling restart", startId);
             AlarmReceiver.Schedule(this);
-            // Stop the polling loop as well: StopSelf alone leaves it running, so the
-            // watchdog restart would then produce two concurrent loops. Cancelled, not
-            // disposed, because the loop still holds the token.
+            // StopSelf alone leaves the loop running, so the watchdog restart would start a second
+            // one. Cancel only: the loop still holds the token, so it must not be disposed here.
             lock (_timerCtsLock)
             {
                 _timerCts?.Cancel();
@@ -174,10 +165,7 @@ public class WallpaperForegroundService : Service
         }
     }
 
-    /// <summary>
-    /// Called when the user swipes the app away from recents. The service may be killed
-    /// shortly after — schedule the watchdog alarm so it restarts.
-    /// </summary>
+    /// <summary>Swiping the app from recents may kill the service soon after, so arm the watchdog now.</summary>
     public override void OnTaskRemoved(Intent? rootIntent)
     {
         try
@@ -191,6 +179,10 @@ public class WallpaperForegroundService : Service
         base.OnTaskRemoved(rootIntent);
     }
 
+    /// <summary>
+    /// The polling loop: each cycle reads one collection snapshot that drives planning, timer and
+    /// OnVisible checks. Stops the service when nothing is enabled, leaving re-checks to the watchdog.
+    /// </summary>
     private async Task RunBackgroundTimerLoopAsync(CancellationToken token)
     {
         int tickCount = 0;
@@ -198,22 +190,16 @@ public class WallpaperForegroundService : Service
 
         while (!token.IsCancellationRequested)
         {
-            // One snapshot of the collection list drives the whole cycle. The polling plan, the
-            // timer evaluation and the OnVisible evaluation each used to read it again from storage.
             var collections = await GetCollectionsSnapshotAsync();
             if (collections == null)
             {
-                // The scheduler is unavailable or the read failed. Retry at the default cadence:
-                // stopping would leave a service the watchdog alarm cannot restart.
+                // Retry rather than stop: stopping on a failed read would leave nothing the watchdog can restart.
                 if (!await WaitForNextCycleAsync(GetCycleCadence().TimerSeconds, token))
                     break;
 
                 continue;
             }
 
-            // Determine what the service actually needs to do this cycle. When no
-            // collection is enabled, stop the service and let the watchdog alarm
-            // re-check later instead of polling every few seconds 24/7.
             var plan = PlanPolling(collections);
             if (!plan.HasEnabled)
             {
@@ -233,10 +219,8 @@ public class WallpaperForegroundService : Service
                 AndroidLog.For<WallpaperForegroundService>().LogError(ex, "Timer loop error");
             }
 
-            // OnVisible detects the home-screen ↔ app transition in UsageStats. It is only
-            // meaningful while the screen is on and unlocked (the evaluation itself checks the
-            // keyguard), and it is pointless when no collection uses the trigger, so both cases
-            // skip the scan entirely instead of running it twice per cycle.
+            // The UsageStats scan only means something with the screen on and unlocked; _screenOn
+            // tracks exactly that (receiver reports ScreenOff and UserPresent).
             if (plan.HasOnVisible && _screenOn)
             {
                 try
@@ -263,10 +247,7 @@ public class WallpaperForegroundService : Service
         }
     }
 
-    /// <summary>
-    /// The collection list the whole cycle works from. <c>null</c> means the scheduler could not
-    /// provide one (service not resolved, or the read failed) and the cycle should be retried.
-    /// </summary>
+    /// <summary>Null means the scheduler is unresolved or the read failed, and the cycle should be retried.</summary>
     private static async Task<List<WallpaperCollection>?> GetCollectionsSnapshotAsync()
     {
         var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
@@ -287,7 +268,7 @@ public class WallpaperForegroundService : Service
     {
         var hasEnabled = collections.Any(c => c.IsEnabled);
 
-        // Bound the rotation-gate dictionary to collections that still exist.
+        // Keeps the gate from accumulating entries for deleted collections.
         Gate.PruneToValidIds(collections.Select(c => c.Id));
 
         _lastKnownActive = hasEnabled;
@@ -299,14 +280,9 @@ public class WallpaperForegroundService : Service
 
     private sealed record PollingPlan(bool HasEnabled, bool HasTimer, bool HasOnVisible);
 
-    /// <summary>Shipped cadences, used when the settings object is unavailable or a value is invalid.</summary>
     private static readonly ForegroundServiceSettings FallbackForegroundServiceSettings = new();
 
-    /// <summary>
-    /// The three loop cadences from the ForegroundService settings. A missing or non-positive
-    /// configured value falls back to its shipped default, so a bad appsettings entry cannot turn
-    /// the loop into a busy spin.
-    /// </summary>
+    /// <summary>Non-positive or missing settings fall back to shipped defaults so a bad appsettings entry can't busy-spin the loop.</summary>
     private static (int TimerSeconds, int OnVisibleSeconds, int IdleSeconds) GetCycleCadence()
     {
         var settings = ServiceAccessor.GetService<AppSettings>()?.ForegroundService ?? FallbackForegroundServiceSettings;
@@ -318,11 +294,7 @@ public class WallpaperForegroundService : Service
             settings.IdlePollingIntervalSeconds > 0 ? settings.IdlePollingIntervalSeconds : fallback.IdlePollingIntervalSeconds);
     }
 
-    /// <summary>
-    /// How long the next cycle waits. When more than one trigger needs checking, the shorter
-    /// configured cadence drives the cycle: both checks share the snapshot the cycle already has,
-    /// so the second one costs nothing extra.
-    /// </summary>
+    /// <summary>With both triggers active the shorter cadence wins; both checks share one snapshot, so that's cheap.</summary>
     private static int GetCycleDelaySeconds(PollingPlan plan)
     {
         var cadence = GetCycleCadence();
@@ -337,7 +309,7 @@ public class WallpaperForegroundService : Service
         return cadence.IdleSeconds;
     }
 
-    /// <summary>Waits for the next cycle. Returns false when the loop was cancelled.</summary>
+    /// <summary>Returns false when the loop was cancelled.</summary>
     private static async Task<bool> WaitForNextCycleAsync(int delaySeconds, CancellationToken token)
     {
         try
@@ -351,6 +323,10 @@ public class WallpaperForegroundService : Service
         }
     }
 
+    /// <summary>
+    /// Rotates due timer collections. While the keyguard is up, Home/Both targets are deferred (only
+    /// counted) and picked up on unlock by <see cref="ApplyDeferredTimerRotationsAsync"/>.
+    /// </summary>
     private async Task EvaluateTimerRotationsAsync(List<WallpaperCollection> collections)
     {
         if (Interlocked.Exchange(ref _evaluationInProgress, 1) == 1)
@@ -406,9 +382,7 @@ public class WallpaperForegroundService : Service
                 }
             }
 
-            // Atomically claim the rotation window; a simultaneous screen-wake event competing for
-            // the same collection will lose the CAS and skip. The keyguard-deferred collections were
-            // already counted above, so they are excluded from this pass.
+            // The gate claim is atomic, so a concurrent screen-wake trigger for the same collection skips.
             var (rotated, cooldownSkip) = await RotateMatchingAsync(
                 activeTimerCollections,
                 rotationService,
@@ -494,20 +468,9 @@ public class WallpaperForegroundService : Service
     }
 
     /// <summary>
-    /// The package that most recently came to the foreground inside <paramref name="window"/>.
-    ///
-    /// <para>
-    /// Launchers are included unless <paramref name="excludeLaunchers"/> is set, because the
-    /// caller has to be able to see that the launcher itself is what is on screen — that is the
-    /// difference between "the user went home" and "an app is in front".
-    /// </para>
-    ///
-    /// <para>
-    /// This reads <c>UsageEvents</c> rather than <c>QueryUsageStats</c>. The latter's Daily
-    /// interval ignores the requested range and reports whole-day buckets, so its answer was
-    /// "some app you used today" no matter when the question was asked: pressing home from the
-    /// launcher looked like leaving an app, and the Hide rotation fired every single time.
-    /// </para>
+    /// Latest package brought to front within <paramref name="window"/>, read from UsageEvents: QueryUsageStats
+    /// returns whole-day buckets regardless of range, which made Hide fire on every Home press.
+    /// Launchers are included by default so callers can tell "went home" from "app in front".
     /// </summary>
     private string? GetLastForegroundPackage(TimeSpan window, bool excludeLaunchers)
     {
@@ -549,7 +512,7 @@ public class WallpaperForegroundService : Service
                 if (!cameToFront)
                     continue;
 
-                // Ordered by time, but not guaranteed across resume/move pairs.
+                // Events are time-ordered, but not guaranteed across resume/move pairs.
                 if (evt.TimeStamp >= latestStamp)
                 {
                     latestStamp = evt.TimeStamp;
@@ -565,6 +528,10 @@ public class WallpaperForegroundService : Service
         return latest;
     }
 
+    /// <summary>
+    /// Polled OnVisible detection: Reveal fires on an app-to-launcher transition, Hide on launcher-to-app,
+    /// tracked through <c>_onHomeScreen</c> so each transition fires once.
+    /// </summary>
     private async Task EvaluateOnVisibleHomeTriggerAsync(List<WallpaperCollection> collections)
     {
         if (Interlocked.Exchange(ref _onVisibleCheckInProgress, 1) == 1)
@@ -591,8 +558,6 @@ public class WallpaperForegroundService : Service
             var launcherPackages = GetLauncherPackages();
             if (!launcherPackages.Any()) return;
 
-            // One shared event scan (see GetLastForegroundPackage); the previous two
-            // QueryUsageStats probes used whole-day buckets and ignored the range they were given.
             var lastForegroundPackage = GetLastForegroundPackage(TimeSpan.FromMinutes(10), excludeLaunchers: false);
 
             if (string.IsNullOrEmpty(lastForegroundPackage))
@@ -640,9 +605,8 @@ public class WallpaperForegroundService : Service
     }
 
     /// <summary>
-    /// Applies a claimed rotation and commits it only when it did not throw. A claim that produced
-    /// no wallpaper is released, otherwise the collection counts as rotated and is frozen for a
-    /// whole cooldown with nothing on screen to show for it.
+    /// Commits the claim only if the rotation didn't throw; otherwise releases it, so a failed rotation
+    /// doesn't freeze the collection for a whole cooldown with nothing new on screen.
     /// </summary>
     private static async Task RotateAndCommitAsync(
         IWallpaperRotationService rotationService,
@@ -663,9 +627,8 @@ public class WallpaperForegroundService : Service
     }
 
     /// <summary>
-    /// Claims and rotates every collection matching <paramref name="filter"/>. The trigger-specific
-    /// parts stay at the call site: the cooldown window, the clock (some triggers compare local
-    /// time, the timer uses UTC) and the log lines.
+    /// Shared claim-and-rotate loop. Cooldown, clock (the timer uses UTC, other triggers local time)
+    /// and log lines are trigger-specific, so callers pass them in.
     /// </summary>
     private static async Task<(int Rotated, int ClaimSkipped)> RotateMatchingAsync(
         IEnumerable<WallpaperCollection> collections,
@@ -697,11 +660,7 @@ public class WallpaperForegroundService : Service
         return (rotated, claimSkipped);
     }
 
-    /// <summary>
-    /// Entry point invoked by <see cref="ScreenAwakeReceiver"/>. Forwards the screen event to the
-    /// long-lived service instance so the (potentially slow) wallpaper work runs outside the
-    /// BroadcastReceiver's ~10s execution limit. Returns false if no live service is available.
-    /// </summary>
+    /// <summary>Returns false when no live service instance exists, so the receiver can log the drop.</summary>
     public static bool NotifyScreenEvent(bool isScreenOff)
     {
         var instance = _instance;
@@ -712,11 +671,7 @@ public class WallpaperForegroundService : Service
         return true;
     }
 
-    /// <summary>
-    /// Entry point invoked by <see cref="HomeKeyReceiver"/>. Forwards the home key event to the
-    /// long-lived service instance so wallpaper work runs outside the BroadcastReceiver's ~10s
-    /// execution limit. Returns false if no live service is available.
-    /// </summary>
+    /// <summary>Returns false when no live service instance exists, so the receiver can log the drop.</summary>
     public static bool NotifyHomeKeyEvent()
     {
         var instance = _instance;
@@ -749,9 +704,8 @@ public class WallpaperForegroundService : Service
                 var collections = await scheduler.GetAllCollectionsAsync();
                 await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal);
 
-                // Immediate Hide: user just left an app — check what was in front a moment ago.
-                // Only a genuine app counts: with the launcher already in front there is nothing
-                // to hide from, which is what made Hide fire on every home press.
+                // Instant Hide only if a real app was in front recently; counting the launcher made
+                // Hide fire on every Home press.
                 if (HasUsageStatsPermission())
                 {
                     var lastNonLauncher = GetLastForegroundPackage(TimeSpan.FromSeconds(60), excludeLaunchers: true);
@@ -798,12 +752,13 @@ public class WallpaperForegroundService : Service
             collection => log.LogDebug("OnVisible ({Mode}) skipped — collection: {Name}", mode, collection.Name));
     }
 
+    /// <summary>
+    /// Queues the event into a capacity-1, drop-oldest channel: if the screen flips again during a
+    /// rotation, only the newest state is processed, rather than losing the last event and believing
+    /// the opposite screen state.
+    /// </summary>
     private void HandleScreenEvent(bool isScreenOff)
     {
-        // The screen can switch off and on again while a rotation is still running. The old
-        // drop-flag threw away every event that arrived during work, including the last one, so the
-        // service could keep believing the opposite screen state. The queue keeps only the newest
-        // pending state, which is the only one that still describes reality by the time it runs.
         _onHomeScreen = !isScreenOff;
         _screenOn = !isScreenOff;
 
@@ -817,7 +772,7 @@ public class WallpaperForegroundService : Service
         _screenEvents.Writer.TryWrite(isScreenOff);
     }
 
-    /// <summary>Starts the one reader that processes screen events in order.</summary>
+    /// <summary>Lazily starts the channel's single reader.</summary>
     private void EnsureScreenEventPump(ILogger log)
     {
         lock (_screenEventPumpLock)
@@ -945,9 +900,7 @@ public class WallpaperForegroundService : Service
     {
         var activeAwake = collections.Where(c => c.IsEnabled && c.IsScreenAwakeEnabled).ToList();
 
-        // Only rotate if the last rotation is older than the recent-threshold window.
-        // TryBeginRotation atomically claims the window so a concurrent timer tick
-        // cannot also rotate the same collection.
+        // Fail-safe: rotates on unlock only if nothing rotated within the recent-rotation threshold.
         await RotateMatchingAsync(
             activeAwake,
             rotationService,
@@ -1065,7 +1018,7 @@ public class WallpaperForegroundService : Service
         _timerCts?.Dispose();
         _timerCts = null;
 
-        // Let the screen-event reader finish instead of leaving it awaiting a channel forever.
+        // Lets the screen-event reader exit instead of awaiting forever.
         _screenEvents.Writer.TryComplete();
 
         if (_awakeReceiver != null)
@@ -1095,8 +1048,7 @@ public class WallpaperForegroundService : Service
         if (ReferenceEquals(_instance, this))
             _instance = null;
 
-        // Keep the watchdog alarm chain alive so the service self-heals within one
-        // alarm interval if it was killed by the system (low memory, timeout, etc.).
+        // Keeps the watchdog chain alive so a system-killed service self-heals within one interval.
         try
         {
             AlarmReceiver.Schedule(this);

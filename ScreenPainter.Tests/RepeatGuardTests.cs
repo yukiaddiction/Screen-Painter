@@ -6,8 +6,8 @@ using Screen_Painter.Services.Scheduling;
 namespace ScreenPainter.Tests;
 
 /// <summary>
-/// The recent-repeat rule: a picture may come back only once it has cleared both the rotation
-/// window and the time window, and a pool too small to satisfy the window must still rotate.
+/// The recent-repeat rule: a picture returns only after clearing both the rotation and time windows,
+/// yet a pool too small for the window must still rotate.
 /// </summary>
 public class RepeatGuardTests
 {
@@ -43,8 +43,7 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_InsideRotationWindow_Blocks()
     {
-        // Four rotations back is still inside a window of five. The time age is deliberately long
-        // enough that only the rotation window can be the reason.
+        // Old enough to clear the time window, so only the rotation window can be blocking.
         var history = History(Shown("a", rotationsAgo: 4, minutesAgo: 600));
 
         Assert.False(RepeatGuard.CanApply(history, "a", RotationWindow, TimeWindowMinutes, PoolSize, Now));
@@ -53,7 +52,6 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_OutsideBothWindows_Allows()
     {
-        // Six rotations back and over three hours ago.
         var history = History(Shown("a", rotationsAgo: 6, minutesAgo: 200));
 
         Assert.True(RepeatGuard.CanApply(history, "a", RotationWindow, TimeWindowMinutes, PoolSize, Now));
@@ -62,7 +60,7 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_OutsideRotationWindowButInsideTimeWindow_Blocks()
     {
-        // The screen-wake case: nine rotations crowded into two minutes must still not repeat.
+        // The screen-wake case: many rotations crowded into a couple of minutes.
         var history = History(Shown("a", rotationsAgo: 9, minutesAgo: 2));
 
         Assert.False(RepeatGuard.CanApply(history, "a", RotationWindow, TimeWindowMinutes, PoolSize, Now));
@@ -87,8 +85,7 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_SmallPoolClampsTheWindow()
     {
-        // "No repeat within 5" cannot be honoured by a pool of three, so the window becomes two:
-        // the third rotation back is allowed again and the wallpaper keeps moving.
+        // A pool of three cannot honour a window of five, so the window shrinks to two and the wallpaper keeps moving.
         var history = History(Shown("a", rotationsAgo: 2, minutesAgo: 600));
 
         Assert.True(RepeatGuard.CanApply(history, "a", RotationWindow, 0, poolSize: 3, Now));
@@ -98,7 +95,7 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_SinglePicturePool_DisablesRotationWindow()
     {
-        // One picture cannot avoid repeating itself; the time window is the only rule left.
+        // The time window is deliberately cleared too: a lone picture must be allowed to repeat.
         var history = History(Shown("a", rotationsAgo: 0, minutesAgo: 600));
 
         Assert.True(RepeatGuard.CanApply(history, "a", RotationWindow, TimeWindowMinutes, poolSize: 1, Now));
@@ -107,9 +104,8 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_HistoryShorterThanTheWindow_ClampsToWhatIsRemembered()
     {
-        // Callers read one entry further back than the window. If the file has been trimmed to fewer
-        // entries than that, the window must shrink with it: claiming a picture is "five rotations
-        // back" when only one rotation is remembered would let it return immediately.
+        // Callers read one entry past the window; with a trimmed history, treating the oldest
+        // remembered entry as "outside the window" would let a picture return immediately.
         var history = History(Shown("a", rotationsAgo: 2, minutesAgo: 600));
 
         Assert.False(RepeatGuard.CanApply(history, "a", RotationWindow, 0, PoolSize, Now));
@@ -118,8 +114,6 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_ShorterHistoryThanTheWindow_KeepsBlockingTheClampedRange()
     {
-        // Two remembered rotations with a five-rotation window: a picture at either remembered depth
-        // is still blocked, so the shortened window never weakens the rule inside its reach.
         var history = History(
             Shown("a", rotationsAgo: 0, minutesAgo: 1),
             Shown("b", rotationsAgo: 1, minutesAgo: 2));
@@ -148,8 +142,7 @@ public class RepeatGuardTests
     [Fact]
     public void CanApply_UsesTheMostRecentSightingOnly()
     {
-        // Seen six rotations back — clear on rotations — but also on the previous rotation, which is
-        // the sighting that has to decide.
+        // An older sighting that would clear both windows must not mask the newer one.
         var history = History(
             Shown("a", rotationsAgo: 1, minutesAgo: 90),
             Shown("a", rotationsAgo: 6, minutesAgo: 5000));
@@ -214,9 +207,8 @@ public class RepeatGuardTests
     }
 
     /// <summary>
-    /// Builds a newest-first history. A picture's distance from the front of the list is what
-    /// "rotations since shown" counts, so each picture is placed at its stated depth and the gaps
-    /// are filled with other pictures — otherwise the indices would not mean rotations at all.
+    /// Builds a newest-first history where list index means "rotations ago", padding with filler
+    /// pictures so each sighting lands at its stated depth.
     /// </summary>
     private static List<ShownImage> History(params PriorSighting[] newestFirst)
     {
