@@ -35,6 +35,13 @@ public interface IPermissionService
     Task<bool> IsBatteryOptimizationExemptAsync();
 
     /// <summary>
+    /// Asks for the media-read permission only when a legacy absolute-path folder still relies on
+    /// the MediaStore fallback. Storage Access Framework folders never call this, and the startup
+    /// walkthrough no longer asks for storage at all.
+    /// </summary>
+    Task EnsureLegacyMediaAccessAsync();
+
+    /// <summary>
     /// Opens the battery-optimisation settings screen, waits for the user to come back, and reports
     /// the state it found. Callers show the message; the service does not talk to the UI beyond the
     /// prompt it needs to make the request.

@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
-using CommunityToolkit.Maui.Storage;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Controls;
 using Screen_Painter.Models;
@@ -30,12 +28,14 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly IStorageProviderResolver _providerResolver;
     private readonly IWallpaperActionService _wallpaperActions;
     private readonly IDialogService _dialogs;
-    private readonly IFolderPicker _folderPicker;
+    private readonly ILocalFolderPicker _localFolderPicker;
+    private readonly IPermissionService _permissions;
 
     private string _collectionId = string.Empty;
     private WallpaperCollection _currentCollection = new();
     private bool _hasSavedCloudAccounts = false;
     private string _folderSelectionStatusMessage = string.Empty;
+    private string _folderAccessNotice = string.Empty;
 
     public string CollectionId
     {
@@ -132,6 +132,24 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     public bool IsFolderStatusVisible => !string.IsNullOrEmpty(FolderSelectionStatusMessage);
 
+    /// <summary>
+    /// Explains why a folder still needs a one-time re-pick after the migration to the system folder
+    /// picker. Empty when every local folder already has a tree URI.
+    /// </summary>
+    public string FolderAccessNotice
+    {
+        get => _folderAccessNotice;
+        private set
+        {
+            if (SetProperty(ref _folderAccessNotice, value))
+            {
+                OnPropertyChanged(nameof(IsFolderAccessNoticeVisible));
+            }
+        }
+    }
+
+    public bool IsFolderAccessNoticeVisible => !string.IsNullOrEmpty(FolderAccessNotice);
+
     public ObservableCollection<FolderSource> FolderSources { get; } = new();
 
     public TargetScreen[] TargetScreens { get; } = Enum.GetValues<TargetScreen>();
@@ -214,13 +232,18 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     public ICommand SaveCommand { get; }
     public ICommand ReapplyNowCommand { get; }
-    public ICommand AddLocalFolderCommand { get; }
 
     /// <summary>
     /// Opens the system folder picker and adds what it returns. The pick-then-add decision used to
     /// sit in the page's event handler; the page now only forwards the tap.
     /// </summary>
     public ICommand PickLocalFolderCommand { get; }
+
+    /// <summary>
+    /// Re-picks one legacy folder that still holds an absolute path from before the Storage Access
+    /// Framework migration.
+    /// </summary>
+    public ICommand RepickFolderCommand { get; }
 
     public ICommand AddSavedCloudAccountCommand { get; }
     public ICommand GoToSettingsCommand { get; }
@@ -242,8 +265,9 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         ICacheManager cacheManager,
         IStorageProviderResolver providerResolver,
         IWallpaperActionService wallpaperActions,
-        IDialogService? dialogService = null,
-        IFolderPicker? folderPicker = null)
+        ILocalFolderPicker localFolderPicker,
+        IPermissionService permissions,
+        IDialogService? dialogService = null)
     {
         _scheduler = scheduler;
         _secureStorage = secureStorage;
@@ -251,8 +275,9 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         _cacheManager = cacheManager;
         _providerResolver = providerResolver;
         _wallpaperActions = wallpaperActions;
+        _localFolderPicker = localFolderPicker;
+        _permissions = permissions;
         _dialogs = dialogService ?? new ShellDialogService();
-        _folderPicker = folderPicker ?? FolderPicker.Default;
         Title = "Edit Collection";
 
         Days = new List<WeekdayChip>
@@ -268,8 +293,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
         SaveCommand = new AsyncCommand(async () => await SaveAsync());
         ReapplyNowCommand = new AsyncCommand(async () => await ReapplyNowAsync());
-        AddLocalFolderCommand = new AsyncCommand<string>(async (path) => await AddLocalFolderAsync(path));
         PickLocalFolderCommand = new AsyncCommand(async () => await PickLocalFolderAsync());
+        RepickFolderCommand = new AsyncCommand<FolderSource>(async folder => { await RepickFolderAsync(folder); });
         AddSavedCloudAccountCommand = new AsyncCommand(async () => await AddSavedCloudAccountAsync());
         GoToSettingsCommand = new AsyncCommand(async () => await GoToSettingsAsync());
         RemoveFolderCommand = new AsyncCommand<FolderSource>(async (f) => await RemoveFolderAsync(f));
@@ -355,28 +380,6 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
     private void SetDay(DayOfWeek day, bool value) { ToggleDay(day, value); RefreshDayProperties(); }
 
-    /// <summary>
-    /// Comparable form of a local folder path: trimmed, separators unified, trailing separator
-    /// removed and any "."/".." segments resolved.
-    /// </summary>
-    private static string NormalizeFolderPath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return string.Empty;
-
-        var trimmed = path.Trim().Replace('\\', '/');
-        try
-        {
-            var full = System.IO.Path.GetFullPath(trimmed);
-            return full.TrimEnd('/');
-        }
-        catch (Exception)
-        {
-            // Not a valid filesystem path (a content:// URI, for instance): compare its text.
-            return trimmed.TrimEnd('/');
-        }
-    }
-
     private bool IsDaySelected(DayOfWeek day)
     {
         return CurrentCollection.ScheduleDays != null && CurrentCollection.ScheduleDays.Contains(day);
@@ -447,8 +450,16 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         FolderSources.Clear();
         foreach (var folder in CurrentCollection.Folders)
         {
+            // A folder saved before the SAF migration still names a plain path. It is kept —
+            // silently dropping it would make the collection lose its pictures — and flagged so the
+            // editor can ask for the one-time re-pick.
+            folder.NeedsAccessRepick = folder.Type == StorageType.Local &&
+                                       LocalFolderAccess.NeedsFolderAccessRepick(folder.PathOrUrl);
             FolderSources.Add(folder);
         }
+
+        UpdateFolderAccessNotice();
+
         RefreshDayProperties();
         OnPropertyChanged(nameof(IsTimerEnabled));
         OnPropertyChanged(nameof(IsScreenAwakeEnabled));
@@ -457,6 +468,9 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         OnPropertyChanged(nameof(IsTimerVisible));
         OnPropertyChanged(nameof(IsAutoFramingEnabled));
         OnPropertyChanged(nameof(IsAvoidRecentRepeatsEnabled));
+
+        // The one-time re-pick prompt for folders saved as plain paths before the SAF migration.
+        await PromptForLegacyFolderAccessAsync();
     }
 
     /// <summary>
@@ -599,40 +613,32 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     }
 
     /// <summary>
-    /// Picks a local folder and adds it. The picker call, the cancel/failure decision and the
-    /// text-path fallback used to live in the page's Clicked handler; this keeps the page to a
-    /// single command invocation.
+    /// Picks a local folder and adds it. The platform picker returns a persistable tree URI, so the
+    /// collection stores the grant itself instead of a path scoped storage may not expose.
     /// </summary>
     private async Task PickLocalFolderAsync()
     {
-        string? path = null;
-        try
+        var result = await _localFolderPicker.PickFolderAsync();
+        if (!result.IsSuccessful || string.IsNullOrEmpty(result.Uri))
         {
-            var result = await _folderPicker.PickAsync(CancellationToken.None);
-            if (result.IsSuccessful)
-                path = result.Folder?.Path;
-        }
-        catch (Exception ex)
-        {
-            // Some hosts cannot run the toolkit picker at all. Falling back to a typed path keeps
-            // "Add local folder" usable instead of silently doing nothing.
-            System.Diagnostics.Debug.WriteLine($"[CollectionDetail FolderPicker Error]: {ex.Message}");
-            path = await _dialogs.DisplayPromptAsync("Local Folder Path", "Enter local directory path on device:");
+            if (!string.IsNullOrEmpty(result.ErrorMessage))
+                await _dialogs.DisplayAlertAsync("Folder Not Added", result.ErrorMessage!, "OK");
+            return;
         }
 
-        if (!string.IsNullOrEmpty(path))
-            await AddLocalFolderAsync(path);
+        await AddLocalFolderAsync(result);
     }
 
-    private async Task AddLocalFolderAsync(string? path)
+    private async Task AddLocalFolderAsync(LocalFolderPickResult pick)
     {
-        if (string.IsNullOrEmpty(path)) return;
+        var uri = LocalFolderAccess.NormalizeIdentifier(pick.Uri);
+        if (string.IsNullOrEmpty(uri))
+            return;
 
-        // The picker returns the same directory for every equivalent spelling ("/a/b",
-        // "/a/b/", "/a/./b"), and adding it twice rotated the same pictures against themselves.
-        var normalized = NormalizeFolderPath(path);
+        // The same tree can be picked with and without a trailing separator; adding it twice would
+        // rotate the same pictures against themselves.
         if (FolderSources.Any(f => f.Type == StorageType.Local &&
-                                   string.Equals(NormalizeFolderPath(f.PathOrUrl), normalized, StringComparison.OrdinalIgnoreCase)))
+                                   string.Equals(LocalFolderAccess.NormalizeIdentifier(f.PathOrUrl), uri, StringComparison.OrdinalIgnoreCase)))
         {
             FolderSelectionStatusMessage = "That folder is already in this collection.";
             return;
@@ -640,17 +646,134 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
 
         var folder = new FolderSource
         {
-            Name = System.IO.Path.GetFileName(path),
-            PathOrUrl = path,
+            Name = string.IsNullOrWhiteSpace(pick.DisplayName) ? "Local Folder" : pick.DisplayName!.Trim(),
+            PathOrUrl = uri,
             Type = StorageType.Local
         };
         FolderSources.Add(folder);
         CurrentCollection.Folders = FolderSources.ToList();
         await SaveCollectionSafeAsync();
 
-        System.Diagnostics.Debug.WriteLine($"[CollectionDetail] Local folder added: {folder.Name} — path: {folder.PathOrUrl}");
+        System.Diagnostics.Debug.WriteLine($"[CollectionDetail] Local folder added: {folder.Name}");
 
         FolderSelectionStatusMessage = $"✓ Local Folder Added: {folder.Name}";
+        UpdateFolderAccessNotice();
+    }
+
+    /// <summary>
+    /// Re-picks one legacy folder, replacing its absolute path with the tree URI the system picker
+    /// returns. Returns false when the user cancels, so a migration loop can stop cleanly.
+    /// </summary>
+    private async Task<bool> RepickFolderAsync(FolderSource? folder)
+    {
+        if (folder == null || folder.Type != StorageType.Local)
+            return false;
+
+        var result = await _localFolderPicker.PickFolderAsync();
+        if (!result.IsSuccessful || string.IsNullOrEmpty(result.Uri))
+        {
+            if (!string.IsNullOrEmpty(result.ErrorMessage))
+                await _dialogs.DisplayAlertAsync("Folder Access Not Updated", result.ErrorMessage!, "OK");
+            return false;
+        }
+
+        folder.PathOrUrl = LocalFolderAccess.NormalizeIdentifier(result.Uri);
+        if (!string.IsNullOrWhiteSpace(result.DisplayName))
+            folder.Name = result.DisplayName!.Trim();
+        folder.NeedsAccessRepick = false;
+
+        // FolderSource is a persisted model, not an observable one: re-inserting the item is what
+        // makes BindableLayout redraw its name and path after a successful re-pick.
+        int index = FolderSources.IndexOf(folder);
+        if (index >= 0)
+        {
+            FolderSources.RemoveAt(index);
+            FolderSources.Insert(index, folder);
+        }
+
+        CurrentCollection.Folders = FolderSources.ToList();
+        await SaveCollectionSafeAsync();
+
+        FolderSelectionStatusMessage = $"✓ Folder access updated: {folder.Name}";
+        UpdateFolderAccessNotice();
+        return true;
+    }
+
+    /// <summary>
+    /// One-time migration for collections saved before the SAF folder picker. A legacy path cannot
+    /// be converted into a permission, so the user is asked to re-pick the folder once; the folder
+    /// is kept either way so the gallery never silently loses its source.
+    /// </summary>
+    private async Task PromptForLegacyFolderAccessAsync()
+    {
+        UpdateFolderAccessNotice();
+
+        var legacyFolders = FolderSources
+            .Where(f => f.Type == StorageType.Local && f.NeedsAccessRepick)
+            .ToList();
+        if (legacyFolders.Count == 0)
+            return;
+
+        var promptedKey = $"folderAccessRepickPrompted:{CurrentCollection.Id}";
+        if (Microsoft.Maui.Storage.Preferences.Default.Get(promptedKey, false))
+            return;
+
+        // Mark before showing the dialog: the prompt must not come back on every page visit if the
+        // user chooses "Later". The per-folder Re-pick button stays available until they do.
+        Microsoft.Maui.Storage.Preferences.Default.Set(promptedKey, true);
+
+        var names = string.Join(", ", legacyFolders.Select(f => $"'{f.Name}'"));
+        bool repick = await _dialogs.DisplayAlertAsync(
+            "Update Folder Access",
+            $"Android now grants folder access through its own picker, so Screen Painter must be allowed to read {names} again. The folder stays in this collection either way — re-pick it now, or choose Later to keep the old path and allow photo access until you do.",
+            "Re-pick Now",
+            "Later");
+
+        if (!repick)
+        {
+            await EnsureLegacyMediaAccessAsync();
+            return;
+        }
+
+        foreach (var folder in legacyFolders)
+        {
+            if (!folder.NeedsAccessRepick)
+                continue;
+
+            if (!await RepickFolderAsync(folder))
+                break;
+        }
+
+        // A cancelled picker leaves the folder on its old path, so the fallback still needs the
+        // media read permission until the user re-picks it.
+        if (FolderSources.Any(f => f.Type == StorageType.Local && f.NeedsAccessRepick))
+            await EnsureLegacyMediaAccessAsync();
+    }
+
+    private async Task EnsureLegacyMediaAccessAsync()
+    {
+        try
+        {
+            await _permissions.EnsureLegacyMediaAccessAsync();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Legacy Media Access Error]: {ex.Message}");
+        }
+    }
+
+    private void UpdateFolderAccessNotice()
+    {
+        var legacyFolders = FolderSources
+            .Where(f => f.Type == StorageType.Local && f.NeedsAccessRepick)
+            .ToList();
+
+        FolderAccessNotice = legacyFolders.Count switch
+        {
+            0 => string.Empty,
+            1 => $"'{legacyFolders[0].Name}' was added before Android's folder picker. Re-pick it once so Screen Painter can keep reading it.",
+            _ => $"{legacyFolders.Count} folders were added before Android's folder picker. Re-pick each one so Screen Painter can keep reading them."
+        };
     }
 
     private async Task AddSavedCloudAccountAsync()

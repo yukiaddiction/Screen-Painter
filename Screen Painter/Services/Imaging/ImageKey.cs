@@ -16,15 +16,24 @@ public static class ImageKey
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 
+    /// <summary>True for a content resolver URI (<c>content://…</c>), tree or document.</summary>
+    public static bool IsContentUri(string? value)
+        => !string.IsNullOrEmpty(value)
+           && value.StartsWith("content://", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The identity of a file path. A 64-hex file name is only trusted as a cloud key when
-    /// <paramref name="trustedCacheRoot"/> proves the file lives inside the app's cache directory;
-    /// otherwise a user file could be mistaken for a cache entry.
+    /// The identity of a file path or content URI. A 64-hex file name is only trusted as a cloud
+    /// key when <paramref name="trustedCacheRoot"/> proves the file lives inside the app's cache
+    /// directory; otherwise a user file could be mistaken for a cache entry. A content URI has no
+    /// filesystem name to inspect, so its full URI is the identity.
     /// </summary>
     public static string ForPath(string path, string? trustedCacheRoot = null)
     {
         if (string.IsNullOrEmpty(path))
             return string.Empty;
+
+        if (IsContentUri(path))
+            return Compute(path);
 
         var stem = Path.GetFileNameWithoutExtension(path);
         if (IsKey(stem) && IsUnderDirectory(path, trustedCacheRoot))

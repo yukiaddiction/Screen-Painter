@@ -85,5 +85,25 @@ public partial class CollectionDetailPage : BaseContentPage
             _viewModel.PickLocalFolderCommand.Execute(null);
     }
 
+    /// <summary>
+    /// Forwards the one-time re-pick for a folder that still holds an absolute path from before the
+    /// Storage Access Framework migration.
+    /// </summary>
+    private void OnRepickFolderClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            if (sender is not Button button || button.CommandParameter is not FolderSource folder)
+                return;
+
+            if (_viewModel.RepickFolderCommand.CanExecute(folder))
+                _viewModel.RepickFolderCommand.Execute(folder);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[CollectionDetail Re-pick Folder Error]: {ex}");
+        }
+    }
+
     private async void OnBackClicked(object sender, EventArgs e) => await GoBackAsync("CollectionDetail");
 }

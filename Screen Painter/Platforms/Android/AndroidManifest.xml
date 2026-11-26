@@ -1,19 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 	<!-- Wallpaper Permissions -->
 	<uses-permission android:name="android.permission.SET_WALLPAPER" />
 	
-	<!-- Storage & Media Permissions for Android 6 through Android 15 -->
+	<!--
+		Local folders are read through the Storage Access Framework: the system folder picker grants
+		access to exactly the folders the user selects, so no all-files access and no media
+		permission is needed for the current folder model.
+
+		The two declarations below are legacy compatibility only. Collections saved by older
+		versions still hold a plain filesystem path and keep enumerating through the file system or
+		MediaStore until the user re-picks that folder in the editor. The editor asks for the media
+		permission only when the user chooses to keep an old path; a SAF folder never asks for
+		storage access at all.
+	-->
 	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
 	<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-	<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-	<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 	
 	<!-- Foreground Service Permissions for Android 14+ (Target SDK 34/35) -->
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

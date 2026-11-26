@@ -541,11 +541,23 @@ public class ImageEditorViewModel : BaseViewModel, IQueryAttributable
             {
                 var files = await localProvider.ListImageIdentifiersAsync(folder);
                 var first = files?.FirstOrDefault();
-                if (!string.IsNullOrEmpty(first))
+                if (string.IsNullOrEmpty(first))
+                    continue;
+
+                // An ImageSource cannot load a content:// URI, so a SAF picture has to be turned
+                // into the cached preview file first. A real filesystem path can be shown directly.
+                if (ImageKey.IsContentUri(first))
                 {
-                    PreviewImageSource = first;
+                    var preview = await _thumbnailService.GetOrCreatePreviewAsync(folder, first);
+                    if (string.IsNullOrEmpty(preview))
+                        continue;
+
+                    PreviewImageSource = preview;
                     return;
                 }
+
+                PreviewImageSource = first;
+                return;
             }
         }
         catch (Exception ex)

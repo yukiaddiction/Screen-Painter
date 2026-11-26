@@ -5,8 +5,8 @@ namespace Screen_Painter.Services.Imaging;
 
 /// <summary>
 /// The one stable identity for a picture, whatever route it arrived by: a cloud picture keeps the
-/// hash embedded in its cached file name, a local picture hashes its path, so the repeat history and
-/// the detection cache agree on what "the same picture" means.
+/// hash embedded in its cached file name, a local picture hashes its path (or its SAF content URI),
+/// so the repeat history and the detection cache agree on what "the same picture" means.
 /// </summary>
 public static class ImageIdentity
 {
@@ -25,6 +25,11 @@ public static class ImageIdentity
     {
         if (string.IsNullOrEmpty(filePath))
             return string.Empty;
+
+        // A SAF document URI is opened through the content resolver, not the file system, so it has
+        // no cache-directory name to inspect: the URI itself is the stable identity.
+        if (ImageKey.IsContentUri(filePath))
+            return ImageKey.Compute(filePath);
 
         return ImageKey.ForPath(filePath, FindCacheRoot(filePath));
     }

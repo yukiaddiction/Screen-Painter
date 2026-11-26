@@ -95,6 +95,12 @@ public static class MauiProgram
         builder.Services.AddSingleton<IPermissionService, DefaultPermissionService>();
         builder.Services.AddSingleton<IBackgroundRotationLauncher, BackgroundRotationLauncher>();
 
+        // The local folder picker is platform code: it owns ACTION_OPEN_DOCUMENT_TREE and the
+        // persistable URI grant the collection stores for a local folder.
+#if ANDROID
+        builder.Services.AddSingleton<ILocalFolderPicker, Platforms.Android.AndroidLocalFolderPicker>();
+#endif
+
         // Smart auto-framing: face-aware placement resolved for the device's real screen.
         builder.Services.AddSingleton(AppConstants.CreateAutoFramingOptions());
         builder.Services.AddSingleton(sp => new FaceDetectionCache(

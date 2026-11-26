@@ -10,10 +10,16 @@ namespace Screen_Painter.ViewModels;
 
 /// <summary>
 /// Default <see cref="IPermissionService"/>. Android is the only target that rotates wallpapers, so
-/// the Android-only settings screens (All Files Access, battery optimisation, exact alarms, usage
-/// access) still live behind <c>#if ANDROID</c> here. They belong in a
-/// <c>Platforms/Android</c> implementation once <c>MauiProgram</c> binds <see cref="IPermissionService"/>
-/// to one; this class is the shared default until then.
+/// the Android-only settings screens (battery optimisation, exact alarms, usage access) still live
+/// behind <c>#if ANDROID</c> here. They belong in a <c>Platforms/Android</c> implementation once
+/// <c>MauiProgram</c> binds <see cref="IPermissionService"/> to one; this class is the shared
+/// default until then.
+///
+/// <para>
+/// Local folders are read through the Storage Access Framework, which grants access per selected
+/// folder from the system picker. The walkthrough therefore no longer asks for storage or all-files
+/// access: neither is needed by the folder model, and the collection editor re-picks legacy paths.
+/// </para>
 /// </summary>
 public sealed class DefaultPermissionService : IPermissionService
 {
@@ -105,63 +111,43 @@ public sealed class DefaultPermissionService : IPermissionService
 
     private async Task RunPromptFlowAsync()
     {
-        await EnsureStorageReadAsync();
-        await EnsureAllFilesAccessAsync();
         await EnsureBatteryOptimizationExemptionAsync();
         await EnsureExactAlarmPermissionAsync();
         await EnsureNotificationPermissionAsync();
         await EnsureUsageStatsPermissionAsync();
     }
 
-    private async Task EnsureStorageReadAsync()
-    {
-        var status = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
-        if (status == PermissionStatus.Granted)
-            return;
-
-        bool answer = await _dialogs.DisplayAlertAsync(
-            "Permissions Required",
-            "Screen Painter needs Storage & Media access to scan your picture folders and set wallpapers automatically.",
-            "Grant Access",
-            "Later");
-
-        if (answer)
-            await Permissions.RequestAsync<Permissions.StorageRead>();
-    }
-
-    private async Task EnsureAllFilesAccessAsync()
+    public async Task EnsureLegacyMediaAccessAsync()
     {
 #if ANDROID
-        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
-            return;
-
-        if (global::Android.OS.Environment.IsExternalStorageManager)
-            return;
-
-        // Android 11 replaced the storage grant with a special-access screen. Explain it first, and
-        // wait until the app is back in front before continuing: the next prompt used to appear on
-        // top of this settings screen, which looked exactly like a prompt firing while the user was
-        // away from the app.
-        bool answer = await _dialogs.DisplayAlertAsync(
-            "All Files Access",
-            "Android 11 and later only let Screen Painter read the picture folders you add when All Files Access is allowed. Screen Painter reads those folders only and never uploads anything.",
-            "Open Settings",
-            "Later");
-
-        if (!answer)
-            return;
-
-        if (!StartAllFilesAccessSettings())
-            return;
-
-        await WaitForAppResumeAsync();
-
-        if (!global::Android.OS.Environment.IsExternalStorageManager)
-            Debug.WriteLine("[Permission] All Files Access is still not granted.");
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            // MAUI's Permissions.Photos carries no Android manifest permission in this version, so
+            // the exact READ_MEDIA_IMAGES request is declared here. It is only used by the legacy
+            // absolute-path fallback, never by a SAF folder.
+            var status = await Permissions.CheckStatusAsync<ReadMediaImagesPermission>();
+            if (status != PermissionStatus.Granted)
+                await Permissions.RequestAsync<ReadMediaImagesPermission>();
+        }
+        else
+        {
+            var status = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
+            if (status != PermissionStatus.Granted)
+                await Permissions.RequestAsync<Permissions.StorageRead>();
+        }
 #else
         await Task.CompletedTask;
 #endif
     }
+
+#if ANDROID
+    [System.Runtime.Versioning.SupportedOSPlatform("android33.0")]
+    private sealed class ReadMediaImagesPermission : Permissions.BasePlatformPermission
+    {
+        public override (string androidPermission, bool isRuntime)[] RequiredPermissions =>
+            new (string, bool)[] { (global::Android.Manifest.Permission.ReadMediaImages, true) };
+    }
+#endif
 
     private async Task EnsureBatteryOptimizationExemptionAsync()
     {
@@ -351,40 +337,6 @@ public sealed class DefaultPermissionService : IPermissionService
     }
 
 #if ANDROID
-    private static bool StartAllFilesAccessSettings()
-    {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
-            return false;
-
-        try
-        {
-            var context = global::Android.App.Application.Context;
-            var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionManageAppAllFilesAccessPermission);
-            intent.SetData(global::Android.Net.Uri.Parse($"package:{context.PackageName}"));
-            intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-            context.StartActivity(intent);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[All Files Access Error]: {ex.Message}");
-        }
-
-        try
-        {
-            var context = global::Android.App.Application.Context;
-            var intent = new global::Android.Content.Intent(global::Android.Provider.Settings.ActionManageAllFilesAccessPermission);
-            intent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-            context.StartActivity(intent);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[All Files Access Fallback Error]: {ex.Message}");
-            return false;
-        }
-    }
-
     private static bool StartBatteryOptimizationSettings(global::Android.Content.Context context)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(23))

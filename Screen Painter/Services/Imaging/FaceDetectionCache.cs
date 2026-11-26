@@ -119,7 +119,9 @@ public class FaceDetectionCache
         if (hit != null)
             return hit;
 
-        if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath))
+        // A SAF document URI is not a filesystem path, so File.Exists cannot prove it readable; the
+        // detector opens it through the content resolver and reports failure itself.
+        if (string.IsNullOrEmpty(imagePath) || (!ImageKey.IsContentUri(imagePath) && !File.Exists(imagePath)))
             return null;
 
         // Two callers can ask for the same picture at the same moment (a fast apply racing the
@@ -161,15 +163,20 @@ public class FaceDetectionCache
         IFaceDetector detector,
         CancellationToken cancellationToken)
     {
-        try
+        // The minimum-size gate only applies to real files. A content URI has no FileInfo; the
+        // provider's stream is the only way to measure it and the detector already bounds the work.
+        if (!ImageKey.IsContentUri(imagePath))
         {
-            var info = new FileInfo(imagePath);
-            if (info.Length < Math.Max(0, options?.MinFileSizeBytes ?? 0))
+            try
+            {
+                var info = new FileInfo(imagePath);
+                if (info.Length < Math.Max(0, options?.MinFileSizeBytes ?? 0))
+                    return null;
+            }
+            catch
+            {
                 return null;
-        }
-        catch
-        {
-            return null;
+            }
         }
 
         FaceDetectionResult? detected;

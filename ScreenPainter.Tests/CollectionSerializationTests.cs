@@ -107,6 +107,25 @@ public class CollectionSerializationTests
     }
 
     [Fact]
+    public void FolderSource_TransientAccessFlag_IsNotSerialized()
+    {
+        // The re-pick flag is derived from PathOrUrl on load; persisting it would freeze a stale
+        // migration state into collections.json.
+        var folder = new FolderSource
+        {
+            Name = "Pics",
+            PathOrUrl = "/storage/pics",
+            Type = StorageType.Local,
+            NeedsAccessRepick = true
+        };
+
+        var json = JsonSerializer.Serialize(folder);
+
+        Assert.DoesNotContain("NeedsAccessRepick", json);
+        Assert.DoesNotContain("needsAccessRepick", json);
+    }
+
+    [Fact]
     public void DefaultCollection_RoundTrips()
     {
         var json = JsonSerializer.Serialize(new WallpaperCollection());

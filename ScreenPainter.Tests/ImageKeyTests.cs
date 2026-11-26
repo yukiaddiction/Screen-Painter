@@ -71,6 +71,29 @@ public class ImageKeyTests
     }
 
     [Fact]
+    public void ForPath_ContentUri_ReturnsHashOfTheWholeUri()
+    {
+        // SAF pictures arrive as content URIs, which have no meaningful filesystem name. The URI is
+        // the identity, and it must not be mistaken for a cloud cache key just because a document id
+        // happens to end in a 64-hex-looking segment.
+        const string contentUri =
+            "content://com.android.externalstorage.documents/tree/primary%3APictures/document/primary%3APictures%2Fcat.jpg";
+
+        Assert.Equal(ImageKey.Compute(contentUri), ImageKey.ForPath(contentUri));
+        Assert.Equal(ImageKey.Compute(contentUri), ImageKey.ForPath(contentUri, Path.GetTempPath()));
+    }
+
+    [Fact]
+    public void FromFilePath_ContentUri_UsesTheSameHashAsForPath()
+    {
+        const string contentUri =
+            "content://com.android.externalstorage.documents/tree/primary%3APictures/document/primary%3APictures%2Fcat.jpg";
+
+        Assert.Equal(ImageKey.Compute(contentUri), ImageIdentity.FromFilePath(contentUri));
+        Assert.Equal(ImageKey.ForPath(contentUri), ImageIdentity.FromFilePath(contentUri));
+    }
+
+    [Fact]
     public void ForPath_LegacyGuidCacheFile_DoesNotLookLikeKey()
     {
         var legacyPath = "/data/cache/collection_cache/col-1/3f2504e0-4f89-11d3-9a0c-0305e82c3301.jpg";
