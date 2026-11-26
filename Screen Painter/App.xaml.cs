@@ -8,13 +8,6 @@ namespace Screen_Painter
         {
             InitializeComponent();
 
-#if WINDOWS
-            Resources.MergedDictionaries.Add(new Resources.Styles.LayoutsWindows());
-#endif
-            // To add platform-specific layouts, create Layouts.Android.xaml / Layouts.iOS.xaml
-            // with x:Class="Screen_Painter.Resources.Styles.LayoutsAndroid" etc.,
-            // then add corresponding #if blocks here following the same pattern.
-
             var themePref = Microsoft.Maui.Storage.Preferences.Default.Get(AppConstants.AppThemePreferenceKey, AppConstants.DefaultAppTheme);
             UserAppTheme = themePref == AppConstants.DarkThemeValue ? AppTheme.Dark : AppTheme.Light;
 
@@ -32,18 +25,25 @@ namespace Screen_Painter
 
             // The face-detection cache coalesces its writes, so a detection learned in the last few
             // seconds before Android stops the process would otherwise be thrown away and paid for
-            // again on the next rotation.
-            window.Stopped += (_, _) => _ = FlushFaceDetectionCacheAsync();
-
-#if WINDOWS
-            // Screen Painter ships on phones only. The Windows target exists so the shared XAML
-            // can be built and reviewed on a development machine, so its window is pinned to a
-            // phone viewport and the layout is judged at the width Android sees.
-            window.Width = 412;
-            window.Height = 768;
-#endif
+            // again on the next rotation. The log writer buffers a batch the same way, and losing
+            // the last lines before a kill is exactly when they matter most.
+            window.Stopped += (_, _) => _ = FlushBuffersAsync();
 
             return window;
+        }
+
+        private static async System.Threading.Tasks.Task FlushBuffersAsync()
+        {
+            await FlushFaceDetectionCacheAsync();
+
+            try
+            {
+                await Screen_Painter.Services.Logging.FileLogger.FlushAsync();
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Log flush failed]: {ex.Message}");
+            }
         }
 
         private static async System.Threading.Tasks.Task FlushFaceDetectionCacheAsync()
