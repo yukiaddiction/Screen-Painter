@@ -37,7 +37,6 @@ public class WallpaperForegroundService : Service
     // Guards _timerCts so the start path and the timeout path cannot interleave.
     private readonly object _timerCtsLock = new();
     private int _evaluationInProgress;
-    private int _startReinitInProgress;
     private int _evaluationSkipCount;
     private DateTime _lastEvaluationSkipLog = DateTime.MinValue;
     private DateTime _lastNoActiveCollectionsLog = DateTime.MinValue;
@@ -117,49 +116,34 @@ public class WallpaperForegroundService : Service
             return StartCommandResult.NotSticky;
         }
 
-        // Serialize reinitialization so two rapid OnStartCommand calls (e.g. alarm +
-        // boot receiver) cannot both pass the _timerCts check and spin up two polling
-        // loops. Only one caller wins the exchange; the loser returns immediately.
-        if (Interlocked.Exchange(ref _startReinitInProgress, 1) == 1)
+        // Android dispatches service callbacks on the main thread, so OnStartCommand cannot run
+        // concurrently and no duplicate-start guard is needed here.
+        if (_timerCts != null && !_timerCts.IsCancellationRequested)
         {
-            GetLogger().LogDebug("Foreground service start already in progress — skipping reinit");
+            GetLogger().LogDebug("Foreground service already running — skipping reinit");
             AlarmReceiver.Schedule(this);
             return StartCommandResult.Sticky;
         }
 
-        try
+        GetLogger().LogInformation("Foreground service started");
+
+        CancellationToken loopToken;
+        lock (_timerCtsLock)
         {
-            if (_timerCts != null && !_timerCts.IsCancellationRequested)
-            {
-                GetLogger().LogDebug("Foreground service already running — skipping reinit");
-                AlarmReceiver.Schedule(this);
-                return StartCommandResult.Sticky;
-            }
-
-            GetLogger().LogInformation("Foreground service started");
-
-            CancellationToken loopToken;
-            lock (_timerCtsLock)
-            {
-                _timerCts?.Cancel();
-                _timerCts?.Dispose();
-                _timerCts = new CancellationTokenSource();
-                loopToken = _timerCts.Token;
-            }
-
-            // The loop's first collection read and every trigger evaluation happen here; running
-            // it from a thread-pool thread keeps that work off the main thread that delivered this
-            // OnStartCommand (startService / boot / alarm).
-            _ = Task.Run(() => RunBackgroundTimerLoopAsync(loopToken));
-
-            AlarmReceiver.Schedule(this);
-
-            return StartCommandResult.Sticky;
+            _timerCts?.Cancel();
+            _timerCts?.Dispose();
+            _timerCts = new CancellationTokenSource();
+            loopToken = _timerCts.Token;
         }
-        finally
-        {
-            Interlocked.Exchange(ref _startReinitInProgress, 0);
-        }
+
+        // The loop's first collection read and every trigger evaluation happen here; running
+        // it from a thread-pool thread keeps that work off the main thread that delivered this
+        // OnStartCommand (startService / boot / alarm).
+        _ = Task.Run(() => RunBackgroundTimerLoopAsync(loopToken));
+
+        AlarmReceiver.Schedule(this);
+
+        return StartCommandResult.Sticky;
     }
 
     /// <summary>
@@ -421,7 +405,7 @@ public class WallpaperForegroundService : Service
 
             foreach (var collection in activeTimerCollections)
             {
-                if (!ShouldRotateTimerCollection(collection))
+                if (!Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow))
                     continue;
 
                 if (collection.Target == TargetScreen.Both || collection.Target == TargetScreen.Home)
@@ -667,16 +651,6 @@ public class WallpaperForegroundService : Service
             Interlocked.Exchange(ref _onVisibleCheckInProgress, 0);
         }
     }
-
-    /// <summary>
-    /// Atomically claims a rotation window for the given collection. Delegates to the shared
-    /// <see cref="Gate"/> so simultaneous timer + screen-wake events cannot both rotate.
-    /// </summary>
-    public static bool TryBeginRotation(string collectionId, double cooldownSeconds)
-        => Gate.TryBeginRotation(collectionId, cooldownSeconds, DateTime.UtcNow);
-
-    public static bool ShouldRotateTimerCollection(WallpaperCollection collection)
-        => Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow);
 
     /// <summary>
     /// Applies a claimed rotation and commits it only when it did not throw. A claim that produced
@@ -996,7 +970,6 @@ public class WallpaperForegroundService : Service
             _awakeReceiver = new ScreenAwakeReceiver();
             var filter = new IntentFilter();
             filter.AddAction(Intent.ActionScreenOff);
-            filter.AddAction(Intent.ActionScreenOn);
             filter.AddAction(Intent.ActionUserPresent);
             RegisterReceiverCompat(_awakeReceiver, filter);
         }

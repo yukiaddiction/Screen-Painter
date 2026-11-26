@@ -34,7 +34,7 @@
 
 ## ✅ Verified
 
-- `net9.0-android` and `net9.0-windows` build with 0 errors.
+- `net9.0-android` builds with 0 errors.
 - All 81 unit tests pass.
 
 ---

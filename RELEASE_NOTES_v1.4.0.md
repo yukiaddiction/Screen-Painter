@@ -47,6 +47,6 @@ Every existing binding, command and setting is unchanged.
 ## 🔍 Notes
 
 - The tab bar carries text labels only. Shell tab icons take an image source and cannot render an
-  emoji glyph reliably on every platform, so no icon is shown rather than a broken one.
+  emoji glyph reliably, so no icon is shown rather than a broken one.
 - The preview shows the picture as a full-bleed fill; the exact applied crop stays in the framing
   editor, reachable from the dock.

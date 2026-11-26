@@ -1,6 +1,5 @@
 #if ANDROID
 using System;
-using Android.App;
 using Android.Content;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,7 +7,6 @@ using Screen_Painter.Services;
 
 namespace Screen_Painter.Platforms.Android;
 
-[BroadcastReceiver(Enabled = true, Exported = false)]
 public class HomeKeyReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
