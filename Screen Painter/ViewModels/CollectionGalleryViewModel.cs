@@ -119,13 +119,6 @@ public class CollectionGalleryViewModel : BaseViewModel, IQueryAttributable
     }
     private string _emptyText = "Scanning folders…";
 
-    public bool IsRefreshing
-    {
-        get => _isRefreshing;
-        set => SetProperty(ref _isRefreshing, value);
-    }
-    private bool _isRefreshing;
-
     public ICommand LoadMoreCommand { get; }
     public ICommand EditImageCommand { get; }
     public ICommand RefreshCommand { get; }
