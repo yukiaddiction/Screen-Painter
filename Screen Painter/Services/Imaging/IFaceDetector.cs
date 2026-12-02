@@ -34,5 +34,5 @@ public static class FaceDetectorModel
     public const string AssetName = "blaze_face_short_range.tflite";
 
     /// <summary>Bump when the bundled model asset or the detector's preprocessing changes.</summary>
-    public const string Version = "blazeface-short-range-1";
+    public const string Version = "hybrid-attention-v2";
 }

@@ -54,10 +54,22 @@ public class FaceDetectionResult
     [JsonPropertyName("imageHeight")]
     public int ImageHeight { get; set; }
 
+    [JsonPropertyName("horizontalProfile")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? HorizontalProfile { get; set; }
+
+    [JsonPropertyName("verticalProfile")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? VerticalProfile { get; set; }
+
     [JsonIgnore]
     public bool HasFaces => Faces != null && Faces.Length > 0;
 
     /// <summary>A result is only usable when it measured a real bitmap.</summary>
+    [JsonIgnore]
+    public bool HasAttentionProfile =>
+        HorizontalProfile is { Length: > 0 } && VerticalProfile is { Length: > 0 };
+
     [JsonIgnore]
     public bool IsUsable => ImageWidth > 0 && ImageHeight > 0;
 }

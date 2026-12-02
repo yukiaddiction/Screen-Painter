@@ -26,6 +26,13 @@ public class AutoFramingOptions
     public const int DefaultMinFaceSizeInModelPixels = 24;
     public const long DefaultMinFileSizeBytes = 1024;
     public const int DefaultDetectionTimeoutMs = 4000;
+    public const int DefaultAttentionMaxPixels = 160;
+    public const int DefaultAttentionProfileBins = VisualAttentionAnalyzer.DefaultProfileBins;
+    public const double DefaultFaceBoostMinConfidence = 0.65;
+    public const double DefaultFaceSaliencyFloorRatio = 0.55;
+    public const double DefaultBoundaryCutPenaltyWeight = 0.035;
+    public const double DefaultCenterBiasWeight = 0.018;
+    public const double DefaultMinScoreGainToPan = 0.015;
 
     /// <summary>
     /// How close to a screen side edge the subject may sit before the picture is panned
@@ -81,4 +88,18 @@ public class AutoFramingOptions
 
     /// <summary>Wall-clock ceiling for one detection; on expiry the pipeline falls back to manual framing.</summary>
     public int DetectionTimeoutMs { get; set; } = DefaultDetectionTimeoutMs;
+
+    public int AttentionMaxPixels { get; set; } = DefaultAttentionMaxPixels;
+
+    public int AttentionProfileBins { get; set; } = DefaultAttentionProfileBins;
+
+    public double FaceBoostMinConfidence { get; set; } = DefaultFaceBoostMinConfidence;
+
+    public double FaceSaliencyFloorRatio { get; set; } = DefaultFaceSaliencyFloorRatio;
+
+    public double BoundaryCutPenaltyWeight { get; set; } = DefaultBoundaryCutPenaltyWeight;
+
+    public double CenterBiasWeight { get; set; } = DefaultCenterBiasWeight;
+
+    public double MinScoreGainToPan { get; set; } = DefaultMinScoreGainToPan;
 }

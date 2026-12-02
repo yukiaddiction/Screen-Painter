@@ -110,76 +110,151 @@ public class FaceDetectorAndroid : IFaceDetector
         if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
             return null;
 
-        var detector = GetDetector(context, options);
-        if (detector == null)
-            return null;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Pure-C# multi-cue visual attention runs on the already-decoded bitmap (~160 px, <15 ms)
+        // so stylized anime illustrations, multi-character scenes and non-face images are framed well
+        // even when BlazeFace misses or hallucinates.
+        var attention = ComputeAttentionProfiles(bitmap, options);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var mpImage = new MpBitmapImageBuilder(bitmap).Build();
-        if (mpImage == null)
-            return null;
-
-        using var result = detector.Detect(mpImage);
-        if (result == null)
-            return null;
-
-        // The binding suppresses the plain `detections()` getter because the Java class also exposes
-        // `detections(int)`, so the generated member is the invoker instead of a property.
-        var detections = result.Detections();
-        if (detections == null || detections.Count == 0)
-        {
-            // A real "no face here" answer, recorded so it is not re-analysed every rotation.
-            return new FaceDetectionResult
-            {
-                Faces = Array.Empty<FaceBox>(),
-                ImageWidth = bitmap.Width,
-                ImageHeight = bitmap.Height
-            };
-        }
-
-        // The bitmap was decoded down to at most PreferredDecodeLongEdge, so a face that is still
-        // tiny after that is background detail rather than a subject.
-        int longEdge = Math.Max(bitmap.Width, bitmap.Height);
-        double minFaceFraction = (double)Math.Max(1, options?.MinFaceSizeInModelPixels ?? 24) / longEdge;
-
-        var faces = new List<FaceBox>(detections.Count);
-        foreach (var detection in detections)
-        {
-            // These Java getters are surfaced as methods, not properties: the classes also expose
-            // `boundingBox()`/`score()` style accessors, which suppresses the generated properties.
-            var box = detection?.BoundingBox();
-            if (box == null)
-                continue;
-
-            double w = box.Width();
-            double h = box.Height();
-            if (w <= 0 || h <= 0)
-                continue;
-
-            double normW = w / bitmap.Width;
-            double normH = h / bitmap.Height;
-            if (normW < minFaceFraction || normH < minFaceFraction)
-                continue;
-
-            faces.Add(new FaceBox
-            {
-                X = Clamp01(box.Left / bitmap.Width),
-                Y = Clamp01(box.Top / bitmap.Height),
-                Width = normW,
-                Height = normH,
-                Confidence = ReadConfidence(detection)
-            });
-        }
+        var faces = RunBlazeFaceBestEffort(context, bitmap, options, cancellationToken);
 
         return new FaceDetectionResult
         {
-            // Face boxes are normalized against the bitmap MediaPipe actually saw, which is why
-            // these dimensions travel with the result.
-            Faces = faces.ToArray(),
+            // Boxes and profiles are normalised to the decoded bitmap, so its size must travel with them.
+            Faces = faces,
             ImageWidth = bitmap.Width,
-            ImageHeight = bitmap.Height
+            ImageHeight = bitmap.Height,
+            HorizontalProfile = attention?.HorizontalProfile,
+            VerticalProfile = attention?.VerticalProfile
         };
+    }
+
+    private (float[] HorizontalProfile, float[] VerticalProfile)? ComputeAttentionProfiles(
+        Bitmap bitmap,
+        AutoFramingOptions? options)
+    {
+        Bitmap? scaled = null;
+        try
+        {
+            int maxEdge = Math.Clamp(
+                options?.AttentionMaxPixels ?? AutoFramingOptions.DefaultAttentionMaxPixels,
+                64,
+                320);
+            int bins = Math.Clamp(
+                options?.AttentionProfileBins ?? AutoFramingOptions.DefaultAttentionProfileBins,
+                16,
+                128);
+
+            Bitmap target = bitmap;
+            int longEdge = Math.Max(bitmap.Width, bitmap.Height);
+            if (longEdge > maxEdge)
+            {
+                double ratio = (double)maxEdge / longEdge;
+                int sw = Math.Max(4, (int)Math.Round(bitmap.Width * ratio));
+                int sh = Math.Max(4, (int)Math.Round(bitmap.Height * ratio));
+                scaled = Bitmap.CreateScaledBitmap(bitmap, sw, sh, true);
+                if (scaled != null)
+                    target = scaled;
+            }
+
+            int w = target.Width;
+            int h = target.Height;
+            var pixels = new int[w * h];
+            target.GetPixels(pixels, 0, w, 0, 0, w, h);
+
+            return VisualAttentionAnalyzer.AnalyzeArgb(pixels, w, h, bins);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Visual attention extraction failed; falling back to face detections alone");
+            return null;
+        }
+        finally
+        {
+            if (scaled != null)
+            {
+                scaled.Recycle();
+                scaled.Dispose();
+            }
+        }
+    }
+
+    private FaceBox[] RunBlazeFaceBestEffort(
+        global::Android.Content.Context context,
+        Bitmap bitmap,
+        AutoFramingOptions? options,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var detector = GetDetector(context, options ?? new AutoFramingOptions());
+            if (detector == null)
+                return Array.Empty<FaceBox>();
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var mpImage = new MpBitmapImageBuilder(bitmap).Build();
+            if (mpImage == null)
+                return Array.Empty<FaceBox>();
+
+            using var result = detector.Detect(mpImage);
+            var detections = result?.Detections();
+            if (detections == null || detections.Count == 0)
+                return Array.Empty<FaceBox>();
+
+            int longEdge = Math.Max(bitmap.Width, bitmap.Height);
+            int minModelPx = Math.Max(1, options?.MinFaceSizeInModelPixels ?? AutoFramingOptions.DefaultMinFaceSizeInModelPixels);
+            // Scale the minimum pixel floor with the actual decoded size so small full-body faces aren't dropped.
+            double minDecodedPx = minModelPx * Math.Min(1.0, (double)longEdge / AutoFramingOptions.PreferredDecodeLongEdge);
+
+            var faces = new List<FaceBox>(detections.Count);
+            foreach (var detection in detections)
+            {
+                var box = detection?.BoundingBox();
+                if (box == null)
+                    continue;
+
+                double bw = box.Width();
+                double bh = box.Height();
+                if (bw <= 0 || bh <= 0)
+                    continue;
+
+                if (bw < minDecodedPx && bh < minDecodedPx)
+                    continue;
+
+                double left = Clamp01(box.Left / bitmap.Width);
+                double top = Clamp01(box.Top / bitmap.Height);
+                double right = Clamp01(box.Right / bitmap.Width);
+                double bottom = Clamp01(box.Bottom / bitmap.Height);
+                double normW = right - left;
+                double normH = bottom - top;
+                if (normW <= 0 || normH <= 0)
+                    continue;
+
+                faces.Add(new FaceBox
+                {
+                    X = left,
+                    Y = top,
+                    Width = normW,
+                    Height = normH,
+                    Confidence = ReadConfidence(detection!)
+                });
+            }
+
+            return faces.ToArray();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "BlazeFace pass failed; continuing with visual attention profiles");
+            return Array.Empty<FaceBox>();
+        }
     }
 
     /// <summary>

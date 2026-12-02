@@ -100,9 +100,9 @@ public class AutoFramingService : IAutoFramingService
                 .GetOrDetectAsync(key, imagePath, _options, _detector)
                 .ConfigureAwait(false);
 
-            if (detection == null || !detection.HasFaces)
+            if (detection == null || (!detection.HasAttentionProfile && !detection.HasFaces))
             {
-                _logger.LogDebug("Auto-framing: no face in {File}, keeping manual framing",
+                _logger.LogDebug("Auto-framing: no usable subject signal in {File}, keeping manual framing",
                     System.IO.Path.GetFileName(imagePath));
                 return config;
             }
@@ -113,16 +113,17 @@ public class AutoFramingService : IAutoFramingService
                 surface.width,
                 surface.height,
                 config,
-                detection.Faces,
+                detection,
                 _options);
 
             if (computed == null)
                 return config;
 
             _logger.LogInformation(
-                "Auto-framing applied — collection: {Name}, image: {File}, surface: {W}x{H}, faces: {Count}, scale: {Scale:F3}, offset: {Dx:F0},{Dy:F0}",
+                "Auto-framing applied — collection: {Name}, image: {File}, surface: {W}x{H}, faces: {Count}, attention: {HasAttention}, scale: {Scale:F3}, offset: {Dx:F0},{Dy:F0}",
                 collection.Name, System.IO.Path.GetFileName(imagePath),
                 surface.width, surface.height, detection.Faces.Length,
+                detection.HasAttentionProfile,
                 computed.Scale, computed.OffsetX, computed.OffsetY);
 
             return computed;

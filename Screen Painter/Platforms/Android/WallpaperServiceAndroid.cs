@@ -108,24 +108,60 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     }
 
     /// <summary>
-    /// Returns the display size normalized to the natural portrait orientation
-    /// (width &lt;= height). DisplayMetrics exposes the current orientation, which may
-    /// be landscape while a landscape-locked app is in the foreground; wallpaper
-    /// bitmaps must always be authored in portrait to match the launcher/lock-screen
-    /// wallpaper surface. The normalization rule itself lives in
-    /// <see cref="Services.Imaging.WallpaperSurfaceSize"/> so the auto-framing math
-    /// resolves exactly the same surface this bitmap is authored for.
+    /// Portrait-normalised full physical display size: uses MaximumWindowMetrics (API 30+) or
+    /// GetRealMetrics (API 24-29) so the wallpaper canvas matches the full screen size reported by
+    /// MAUI's DeviceDisplay in AutoFramingService (Resources.DisplayMetrics omits system bars on API 30+).
     /// </summary>
     private static (int width, int height) GetNaturalWallpaperSize(Context context)
     {
-        int width = AppConstants.FallbackDisplayWidth;
-        int height = AppConstants.FallbackDisplayHeight;
+        int width = 0;
+        int height = 0;
 
-        var metrics = context.Resources?.DisplayMetrics;
-        if (metrics != null && metrics.WidthPixels > 0 && metrics.HeightPixels > 0)
+        try
         {
-            width = metrics.WidthPixels;
-            height = metrics.HeightPixels;
+            var rawService = context.GetSystemService(Context.WindowService);
+            var windowManager = rawService != null
+                ? global::Android.Runtime.Extensions.JavaCast<global::Android.Views.IWindowManager>(rawService)
+                : null;
+
+            if (windowManager != null)
+            {
+#pragma warning disable CA1416, CA1422
+                if (OperatingSystem.IsAndroidVersionAtLeast(30))
+                {
+                    var bounds = windowManager.MaximumWindowMetrics.Bounds;
+                    if (bounds.Width() > 0 && bounds.Height() > 0)
+                    {
+                        width = bounds.Width();
+                        height = bounds.Height();
+                    }
+                }
+                else if (windowManager.DefaultDisplay != null)
+                {
+                    var realMetrics = new global::Android.Util.DisplayMetrics();
+                    windowManager.DefaultDisplay.GetRealMetrics(realMetrics);
+                    if (realMetrics.WidthPixels > 0 && realMetrics.HeightPixels > 0)
+                    {
+                        width = realMetrics.WidthPixels;
+                        height = realMetrics.HeightPixels;
+                    }
+                }
+#pragma warning restore CA1416, CA1422
+            }
+        }
+        catch
+        {
+            // Fall back to Resources.DisplayMetrics below.
+        }
+
+        if (width <= 0 || height <= 0)
+        {
+            var metrics = context.Resources?.DisplayMetrics;
+            if (metrics != null && metrics.WidthPixels > 0 && metrics.HeightPixels > 0)
+            {
+                width = metrics.WidthPixels;
+                height = metrics.HeightPixels;
+            }
         }
 
         // Normalize to portrait so a landscape configuration cannot produce an

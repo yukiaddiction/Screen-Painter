@@ -32,6 +32,14 @@ public class FaceDetectionEntry
     [JsonPropertyName("faces")]
     public FaceBox[] Faces { get; set; } = Array.Empty<FaceBox>();
 
+    [JsonPropertyName("horizontalProfile")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? HorizontalProfile { get; set; }
+
+    [JsonPropertyName("verticalProfile")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? VerticalProfile { get; set; }
+
     [JsonPropertyName("detectedAtUtc")]
     public DateTime DetectedAtUtc { get; set; }
 }
@@ -206,7 +214,8 @@ public class FaceDetectionCache
             return null;
 
         await StoreAsync(detectionKey, detected.ImageWidth, detected.ImageHeight,
-            FaceDetectorModel.Version, detected.Faces).ConfigureAwait(false);
+            FaceDetectorModel.Version, detected.Faces,
+            detected.HorizontalProfile, detected.VerticalProfile).ConfigureAwait(false);
 
         return detected;
     }
@@ -260,7 +269,9 @@ public class FaceDetectionCache
         int imageWidth,
         int imageHeight,
         string modelVersion,
-        IReadOnlyList<FaceBox> faces)
+        IReadOnlyList<FaceBox> faces,
+        float[]? horizontalProfile = null,
+        float[]? verticalProfile = null)
     {
         var key = BuildKey(detectionKey, imageWidth, imageHeight, modelVersion);
         if (key.Length == 0)
@@ -283,6 +294,8 @@ public class FaceDetectionCache
                 ImageWidth = imageWidth,
                 ImageHeight = imageHeight,
                 Faces = faces?.ToArray() ?? Array.Empty<FaceBox>(),
+                HorizontalProfile = horizontalProfile is { Length: > 0 } ? horizontalProfile.ToArray() : null,
+                VerticalProfile = verticalProfile is { Length: > 0 } ? verticalProfile.ToArray() : null,
                 DetectedAtUtc = DateTime.UtcNow
             };
 
@@ -361,7 +374,9 @@ public class FaceDetectionCache
         {
             Faces = entry.Faces ?? Array.Empty<FaceBox>(),
             ImageWidth = entry.ImageWidth,
-            ImageHeight = entry.ImageHeight
+            ImageHeight = entry.ImageHeight,
+            HorizontalProfile = entry.HorizontalProfile,
+            VerticalProfile = entry.VerticalProfile
         };
 
     /// <summary>

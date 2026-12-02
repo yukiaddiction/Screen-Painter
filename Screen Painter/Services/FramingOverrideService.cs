@@ -186,11 +186,10 @@ public class FramingOverrideService : JsonFileRepository, IFramingOverrideServic
             var key = Imaging.ImageKey.ForPath(imagePath, FileSystem.CacheDirectory);
             var overrideConfig = await GetOverrideAsync(collection.Id, key).ConfigureAwait(false);
             if (overrideConfig != null)
-                resolved = overrideConfig;
+                return overrideConfig;
         }
 
-        // Smart auto-framing only ever refines the placement. A hand-framed override arrives here
-        // as 'resolved' and is completed rather than discarded, so manual work always wins.
+        // Auto-framing refines the collection default; manual per-image overrides return above so they are never double-shifted.
         if (_autoFraming != null && !string.IsNullOrEmpty(imagePath))
             return await _autoFraming.ResolveAsync(collection, imagePath, detectionKey, resolved).ConfigureAwait(false);
 

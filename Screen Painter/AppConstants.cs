@@ -110,6 +110,13 @@ public static class AppConstants
         MinConfidence = Settings.AutoFraming.MinConfidence,
         MaxPixels = Settings.AutoFraming.DetectionMaxPixels,
         MinFaceSizeInModelPixels = Settings.AutoFraming.MinFaceSizeInModelPixels,
-        DetectionTimeoutMs = Settings.AutoFraming.DetectionTimeoutMs
+        DetectionTimeoutMs = Settings.AutoFraming.DetectionTimeoutMs,
+        AttentionMaxPixels = Settings.AutoFraming.AttentionMaxPixels,
+        AttentionProfileBins = Settings.AutoFraming.AttentionProfileBins,
+        FaceBoostMinConfidence = Settings.AutoFraming.FaceBoostMinConfidence,
+        FaceSaliencyFloorRatio = Settings.AutoFraming.FaceSaliencyFloorRatio,
+        BoundaryCutPenaltyWeight = Settings.AutoFraming.BoundaryCutPenaltyWeight,
+        CenterBiasWeight = Settings.AutoFraming.CenterBiasWeight,
+        MinScoreGainToPan = Settings.AutoFraming.MinScoreGainToPan
     };
 }

@@ -140,6 +140,27 @@ public class AutoFramingSettings
     /// <summary>Wall-clock ceiling for a single detection, in milliseconds.</summary>
     public int DetectionTimeoutMs { get; set; } = AutoFramingOptions.DefaultDetectionTimeoutMs;
 
+    /// <summary>Long edge, in pixels, used for pure-C# visual attention analysis.</summary>
+    public int AttentionMaxPixels { get; set; } = AutoFramingOptions.DefaultAttentionMaxPixels;
+
+    /// <summary>Number of normalized bins stored in each cached 1D visual attention profile.</summary>
+    public int AttentionProfileBins { get; set; } = AutoFramingOptions.DefaultAttentionProfileBins;
+
+    /// <summary>Minimum face confidence required before BlazeFace can boost the attention profile.</summary>
+    public double FaceBoostMinConfidence { get; set; } = AutoFramingOptions.DefaultFaceBoostMinConfidence;
+
+    /// <summary>Minimum foreground saliency support (relative to mean) required to accept a face box.</summary>
+    public double FaceSaliencyFloorRatio { get; set; } = AutoFramingOptions.DefaultFaceSaliencyFloorRatio;
+
+    /// <summary>Penalty weight against placing a crop boundary across a high-attention subject peak.</summary>
+    public double BoundaryCutPenaltyWeight { get; set; } = AutoFramingOptions.DefaultBoundaryCutPenaltyWeight;
+
+    /// <summary>Center inertia weight folded into the stability deadzone.</summary>
+    public double CenterBiasWeight { get; set; } = AutoFramingOptions.DefaultCenterBiasWeight;
+
+    /// <summary>Minimum score improvement over centred framing required before panning.</summary>
+    public double MinScoreGainToPan { get; set; } = AutoFramingOptions.DefaultMinScoreGainToPan;
+
     /// <summary>How long a cached detection stays valid, in days.</summary>
     public int CacheTtlDays { get; set; } = 30;
 

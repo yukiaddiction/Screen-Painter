@@ -210,7 +210,7 @@ public class AutoFramingTests
     }
 
     [Fact]
-    public void AnExtremeFace_IsBroughtJustClearOfTheEdge()
+    public void AnExtremeFace_IsFramedComfortablyInsideTheSurface()
     {
         // A face far enough right that the plain fill placement leaves it past the margin. The frame
         // moves because the subject sits there, and no further than clearing the edge requires.
@@ -230,10 +230,10 @@ public class AutoFramingTests
         Assert.True(faceLeft >= -0.5, $"face cut on the left (x={faceLeft:F1})");
         Assert.True(faceRight <= ScreenW + 0.5, $"face cut on the right (x={faceRight:F1})");
 
-        // And it comes to rest exactly on the edge margin, not in the middle: the frame is nudged,
-        // not re-composed, so it spends the least movement that solves the problem.
+        // Balanced framing keeps at least the edge margin clear rather than pinning closer to the bezel.
         double margin = Options().EdgeMarginRatio * ScreenW;
-        Assert.Equal(ScreenW - margin, faceRight, 3);
+        Assert.True(faceRight <= ScreenW - margin + 0.5,
+            $"face should have at least {margin:F0}px breathing room from right edge (right={faceRight:F1})");
     }
 
     [Fact]
@@ -534,11 +534,10 @@ public class AutoFramingTests
     }
 
     [Fact]
-    public void APairTooWideForTheSurface_HasItsOverhangSplitEvenly()
+    public void APairTooFarApartForTheSurface_FramesAtLeastOneCharacterInsteadOfEmptySpace()
     {
-        // The one case where the frame is centred rather than nudged: a subject wider than the safe
-        // zone has no clear position to be nudged to, so the loss is split rather than spent on one
-        // side. Both characters stay visible.
+        // When two faces sit at opposite edges such that centering shows neither face, optimal window
+        // framing captures one complete character rather than displaying only the empty gap between them.
         const int imageW = 3024;
         const int imageH = 4032;
 
@@ -550,12 +549,16 @@ public class AutoFramingTests
 
         var (scale, dx, _) = Placement(imageW, imageH, ScreenW, ScreenH, config!);
 
-        double bandLeft = (a.X * imageW * scale) + dx;
-        double bandRight = ((b.X + b.Width) * imageW * scale) + dx;
+        double aLeft = (a.X * imageW * scale) + dx;
+        double aRight = ((a.X + a.Width) * imageW * scale) + dx;
+        double bLeft = (b.X * imageW * scale) + dx;
+        double bRight = ((b.X + b.Width) * imageW * scale) + dx;
 
-        // The pair is wider than the screen, so it must overhang — evenly, not on one side only.
-        Assert.True(bandRight - bandLeft > ScreenW, "the pair must be wider than the surface for this case");
-        Assert.Equal(ScreenW - bandRight, bandLeft, 3);
+        bool aFramed = aLeft >= -0.5 && aRight <= ScreenW + 0.5;
+        bool bFramed = bLeft >= -0.5 && bRight <= ScreenW + 0.5;
+
+        Assert.True(aFramed || bFramed,
+            $"at least one character must be framed cleanly (a={aLeft:F0}..{aRight:F0}, b={bLeft:F0}..{bRight:F0})");
     }
 
     [Fact]
@@ -696,5 +699,103 @@ public class AutoFramingTests
         Assert.Equal((1080, 2400), WallpaperSurfaceSize.NormalizeToPortrait(2400, 1080));
         Assert.Equal((0, 0), WallpaperSurfaceSize.NormalizeToPortrait(0, 2400));
         Assert.Equal((0, 0), WallpaperSurfaceSize.NormalizeToPortrait(-5, -5));
+    }
+
+    [Fact]
+    public void SaliencyOnly_FramesOffCenterSubjectWithoutAnyFaceDetections()
+    {
+        // Simulates an anime illustration where BlazeFace returns 0 faces, but visual attention
+        // identifies a clear subject on the right side of a 16:9 image.
+        var hProfile = new float[64];
+        var vProfile = new float[64];
+        for (int i = 45; i < 60; i++) hProfile[i] = 1.0f;
+        for (int i = 10; i < 50; i++) vProfile[i] = 1.0f;
+
+        var detection = new FaceDetectionResult
+        {
+            ImageWidth = 1920,
+            ImageHeight = 1080,
+            Faces = Array.Empty<FaceBox>(),
+            HorizontalProfile = hProfile,
+            VerticalProfile = vProfile
+        };
+
+        var config = AutoFramingCalculator.Compute(
+            1920, 1080, ScreenW, ScreenH, new ImageFramingConfig(), detection, Options());
+
+        Assert.NotNull(config);
+        Assert.Equal(1.0, config!.Scale, 6);
+
+        var (scale, dx, _) = Placement(1920, 1080, ScreenW, ScreenH, config);
+        double subjectCenter = (0.82 * 1920 * scale) + dx;
+        Assert.True(subjectCenter >= ScreenW * 0.25 && subjectCenter <= ScreenW * 0.75,
+            $"off-center subject should be centred on screen, landed at {subjectCenter:F0}px");
+    }
+
+    [Fact]
+    public void SaliencyGate_RejectsFalsePositiveFaceOnLowSaliencyBackground()
+    {
+        // Real subject sits on the right (0.70..0.90), while BlazeFace hallucinates a face on the
+        // empty left edge (0.04..0.14) where visual saliency is near zero.
+        var hProfile = new float[64];
+        var vProfile = new float[64];
+        for (int i = 44; i < 58; i++) hProfile[i] = 1.0f;
+        for (int i = 12; i < 48; i++) vProfile[i] = 1.0f;
+
+        var falsePositive = Face(0.04, 0.25, 0.10, 0.10, confidence: 0.72);
+        var detection = new FaceDetectionResult
+        {
+            ImageWidth = 1600,
+            ImageHeight = 1000,
+            Faces = new[] { falsePositive },
+            HorizontalProfile = hProfile,
+            VerticalProfile = vProfile
+        };
+
+        var config = AutoFramingCalculator.Compute(
+            1600, 1000, ScreenW, ScreenH, new ImageFramingConfig(), detection, Options());
+
+        Assert.NotNull(config);
+        var (scale, dx, _) = Placement(1600, 1000, ScreenW, ScreenH, config!);
+
+        double realSubjectCenter = (0.80 * 1600 * scale) + dx;
+        Assert.True(realSubjectCenter >= ScreenW * 0.20 && realSubjectCenter <= ScreenW * 0.80,
+            $"false-positive face on empty background hijacked the crop (real subject at {realSubjectCenter:F0}px)");
+    }
+
+    [Fact]
+    public void TwoCharacterAttention_WithOnlyOneDetectedFace_StillKeepsBothCharactersFramed()
+    {
+        // Common Yuri / duo scenario: two characters sit at 0.30..0.46 and 0.54..0.70, both visible in
+        // saliency, but BlazeFace detects only the left girl (right girl has closed eyes).
+        var hProfile = new float[64];
+        var vProfile = new float[64];
+        for (int i = 19; i <= 29; i++) hProfile[i] = 0.9f;
+        for (int i = 34; i <= 45; i++) hProfile[i] = 0.9f;
+        for (int i = 10; i < 54; i++) vProfile[i] = 0.8f;
+
+        var leftGirlOnly = Face(0.32, 0.20, 0.12, 0.10, confidence: 0.85);
+        var detection = new FaceDetectionResult
+        {
+            ImageWidth = 1400,
+            ImageHeight = 1920,
+            Faces = new[] { leftGirlOnly },
+            HorizontalProfile = hProfile,
+            VerticalProfile = vProfile
+        };
+
+        var config = AutoFramingCalculator.Compute(
+            1400, 1920, ScreenW, ScreenH, new ImageFramingConfig(), detection, Options());
+
+        Assert.NotNull(config);
+        var (scale, dx, _) = Placement(1400, 1920, ScreenW, ScreenH, config!);
+
+        double leftGirlCenter = (0.38 * 1400 * scale) + dx;
+        double rightGirlCenter = (0.62 * 1400 * scale) + dx;
+
+        Assert.True(leftGirlCenter >= 0 && leftGirlCenter <= ScreenW,
+            $"left character should stay on screen ({leftGirlCenter:F0}px)");
+        Assert.True(rightGirlCenter >= 0 && rightGirlCenter <= ScreenW,
+            $"undetected second character must not be pushed off screen ({rightGirlCenter:F0}px)");
     }
 }

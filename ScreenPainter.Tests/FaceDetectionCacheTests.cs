@@ -310,4 +310,27 @@ public class FaceDetectionCacheTests : IDisposable
 
         Assert.Equal(2, detector.Calls);
     }
+
+    [Fact]
+    public async Task AttentionProfiles_RoundTripThroughDiskPersistence()
+    {
+        var hProfile = new float[] { 0.1f, 0.5f, 0.9f, 0.2f };
+        var vProfile = new float[] { 0.2f, 0.8f, 0.6f, 0.1f };
+
+        var writer = CreateCache();
+        await writer.StoreAsync(
+            "profile-key", 1600, 1200, FaceDetectorModel.Version,
+            Array.Empty<FaceBox>(), hProfile, vProfile);
+        await writer.FlushAsync();
+
+        var reader = CreateCache();
+        var loaded = await reader.TryGetArbitrarySizeAsync("profile-key", FaceDetectorModel.Version);
+
+        Assert.NotNull(loaded);
+        Assert.True(loaded!.HasAttentionProfile);
+        Assert.Equal(hProfile.Length, loaded.HorizontalProfile!.Length);
+        Assert.Equal(vProfile.Length, loaded.VerticalProfile!.Length);
+        Assert.Equal(0.9f, loaded.HorizontalProfile[2], 4);
+        Assert.Equal(0.8f, loaded.VerticalProfile[1], 4);
+    }
 }
