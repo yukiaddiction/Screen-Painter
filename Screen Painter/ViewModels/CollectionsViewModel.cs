@@ -367,7 +367,11 @@ public class CollectionsViewModel : BaseViewModel
 
             _rotationLauncher.StartIfNeeded();
 
-            _ = Task.Run(async () => await _cacheManager.PreCacheCollectionAsync(collection, 10));
+            _cacheManager.ResetBackoff(collection.Id);
+            if (collection.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true)
+            {
+                _ = Task.Run(async () => await _cacheManager.PreCacheCollectionAsync(collection));
+            }
 
             var selectedImage = await ResolveRandomPreviewImageAsync(collection);
             if (!string.IsNullOrEmpty(selectedImage))

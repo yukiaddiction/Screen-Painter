@@ -60,7 +60,11 @@ public class WebDavSettings
 public class CacheSettings
 {
     public int DefaultCountPerCollection { get; set; } = 10;
+    public int LowWatermarkCount { get; set; } = 3;
+    public int MinRetainedCount { get; set; } = 5;
     public long MaxSizeBytes { get; set; } = 500 * 1024 * 1024;
+    public int FolderIndexTtlMinutes { get; set; } = 360;
+    public int MaxConsecutiveDownloadFailures { get; set; } = 2;
 }
 
 public class AlarmSettings

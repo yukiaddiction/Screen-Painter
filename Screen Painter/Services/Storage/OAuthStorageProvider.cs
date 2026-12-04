@@ -21,6 +21,7 @@ public class OAuthStorageProvider : IStorageProvider
 {
     private readonly ISecureStorageService _secureStorage;
     private readonly ILogger<OAuthStorageProvider> _logger;
+    private readonly ICloudFolderIndexCache? _folderIndexCache;
 
     private const long MaxDownloadBytes = 32L * 1024 * 1024;
 
@@ -34,10 +35,14 @@ public class OAuthStorageProvider : IStorageProvider
 
     public StorageType SupportedType => StorageType.OAuthCloud;
 
-    public OAuthStorageProvider(ISecureStorageService secureStorage, ILoggerFactory? loggerFactory = null)
+    public OAuthStorageProvider(
+        ISecureStorageService secureStorage,
+        ILoggerFactory? loggerFactory = null,
+        ICloudFolderIndexCache? folderIndexCache = null)
     {
         _secureStorage = secureStorage;
         _logger = loggerFactory?.CreateLogger<OAuthStorageProvider>() ?? NullLogger<OAuthStorageProvider>.Instance;
+        _folderIndexCache = folderIndexCache;
     }
 
     public async Task<string?> AuthenticateUserAsync(string authUrl, string callbackScheme)
@@ -86,6 +91,18 @@ public class OAuthStorageProvider : IStorageProvider
         if (string.IsNullOrEmpty(folderSource.PathOrUrl))
             return result;
 
+        var normalizedUrl = folderSource.PathOrUrl.Trim();
+        if (_folderIndexCache != null)
+        {
+            var cached = await _folderIndexCache.TryGetAsync(StorageType.OAuthCloud, folderSource, normalizedUrl).ConfigureAwait(false);
+            if (cached != null)
+            {
+                _logger.LogInformation("OAuth listing served from the persisted folder index — folder: {Name}, images: {Count}",
+                    folderSource.Name, cached.Count);
+                return cached;
+            }
+        }
+
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -109,7 +126,11 @@ public class OAuthStorageProvider : IStorageProvider
                     .Where(id => OAuthHostPolicy.IsAllowed(allowedOrigin, id))
                     .ToList();
                 if (identifiers.Count > 0)
+                {
+                    if (_folderIndexCache != null)
+                        await _folderIndexCache.StoreAsync(StorageType.OAuthCloud, folderSource, normalizedUrl, identifiers).ConfigureAwait(false);
                     return identifiers;
+                }
             }
             else if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
             {

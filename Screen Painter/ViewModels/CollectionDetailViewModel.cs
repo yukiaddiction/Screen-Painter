@@ -496,17 +496,22 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         if (CurrentCollection.IsEnabled)
             _rotationLauncher.StartIfNeeded();
         var collectionToCache = CurrentCollection;
-        _ = Task.Run(async () =>
+        _cacheManager.ResetBackoff(collectionToCache.Id);
+        if (collectionToCache.IsEnabled &&
+            collectionToCache.Folders.Any(f => f.IsActive && f.Type != StorageType.Local))
         {
-            try
+            _ = Task.Run(async () =>
             {
-                await _cacheManager.PreCacheCollectionAsync(collectionToCache, 10);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[PreCache Error]: {ex}");
-            }
-        });
+                try
+                {
+                    await _cacheManager.PreCacheCollectionAsync(collectionToCache);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[PreCache Error]: {ex}");
+                }
+            });
+        }
         await ShellHelper.GoToAsync("..");
     }
 
@@ -527,11 +532,12 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             _isNew = false;
             if (CurrentCollection.IsEnabled)
                 _rotationLauncher.StartIfNeeded();
-            await _cacheManager.PreCacheCollectionAsync(CurrentCollection, 1);
+            _cacheManager.ResetBackoff(CurrentCollection.Id);
 
             string? selectedImage = null;
+            bool usedCloudCache = false;
 
-            foreach (var folder in CurrentCollection.Folders)
+            foreach (var folder in CurrentCollection.Folders.Where(f => f.IsActive))
             {
                 var provider = _providerResolver.Resolve(folder.Type);
                 if (provider != null)
@@ -548,9 +554,15 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
                     else
                     {
                         var cached = await _cacheManager.PopNextCachedImageAsync(CurrentCollection);
+                        if (string.IsNullOrEmpty(cached))
+                        {
+                            await _cacheManager.PreCacheCollectionAsync(CurrentCollection, 1);
+                            cached = await _cacheManager.PopNextCachedImageAsync(CurrentCollection);
+                        }
                         if (!string.IsNullOrEmpty(cached))
                         {
                             selectedImage = cached;
+                            usedCloudCache = true;
                             break;
                         }
                     }
@@ -561,7 +573,11 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             {
                 var outcome = await _wallpaperActions.ApplyCollectionImageAsync(CurrentCollection, selectedImage);
                 if (outcome == WallpaperApplyOutcome.Applied)
+                {
+                    if (usedCloudCache)
+                        await _cacheManager.OnCachedImageAppliedAsync(CurrentCollection, selectedImage);
                     await _dialogs.DisplayAlertAsync("Wallpaper Refreshed", $"Applied new wallpaper from '{CurrentCollection.Name}' to your device!", "OK");
+                }
                 else
                     await _dialogs.DisplayAlertAsync("Wallpaper Not Applied", $"The picture from '{CurrentCollection.Name}' could not be set on this device.", "OK");
             }

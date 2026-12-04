@@ -48,6 +48,8 @@ public class WebDavStorageProvider : IStorageProvider
 
     private readonly ILogger<WebDavStorageProvider> _logger;
 
+    private readonly ICloudFolderIndexCache? _folderIndexCache;
+
     private static readonly TimeSpan ImageIndexTtl = TimeSpan.FromHours(6);
 
     private const int MaxImageIndexCacheEntries = 16;
@@ -295,10 +297,14 @@ public class WebDavStorageProvider : IStorageProvider
 
     public StorageType SupportedType => StorageType.WebDav;
 
-    public WebDavStorageProvider(ISecureStorageService secureStorage, ILoggerFactory? loggerFactory = null)
+    public WebDavStorageProvider(
+        ISecureStorageService secureStorage,
+        ILoggerFactory? loggerFactory = null,
+        ICloudFolderIndexCache? folderIndexCache = null)
     {
         _secureStorage = secureStorage;
         _logger = loggerFactory?.CreateLogger<WebDavStorageProvider>() ?? NullLogger<WebDavStorageProvider>.Instance;
+        _folderIndexCache = folderIndexCache;
     }
 
     private static Uri? GetAccountOrigin(FolderSource folderSource)
@@ -625,6 +631,11 @@ public class WebDavStorageProvider : IStorageProvider
         }
     }
 
+    private sealed class RecursiveScanState
+    {
+        public bool HadErrors { get; set; }
+    }
+
     public async Task<List<string>> ListImageIdentifiersAsync(FolderSource folderSource, CancellationToken ct = default)
     {
         var result = new List<string>();
@@ -634,23 +645,38 @@ public class WebDavStorageProvider : IStorageProvider
             return result;
         }
 
-        var indexKey = GetImageIndexKey(folderSource);
-        if (_imageIndexCache.TryGetValue(indexKey, out var cachedIndex) && cachedIndex.ExpiresUtc > DateTime.UtcNow)
+        var normalizedUrl = NormalizeWebDavUrl(folderSource.PathOrUrl);
+        if (_folderIndexCache != null)
         {
-            _logger.LogInformation("WebDAV listing served from the folder index — folder: {Name}, images: {Count}, expires: {Expires:HH:mm} UTC",
-                folderSource.Name, cachedIndex.Identifiers.Count, cachedIndex.ExpiresUtc);
-            return new List<string>(cachedIndex.Identifiers);
+            var persisted = await _folderIndexCache.TryGetAsync(StorageType.WebDav, folderSource, normalizedUrl).ConfigureAwait(false);
+            if (persisted != null)
+            {
+                _logger.LogInformation("WebDAV listing served from the persisted folder index — folder: {Name}, images: {Count}",
+                    folderSource.Name, persisted.Count);
+                return persisted;
+            }
+        }
+        else
+        {
+            var indexKey = GetImageIndexKey(folderSource);
+            if (_imageIndexCache.TryGetValue(indexKey, out var cachedIndex) && cachedIndex.ExpiresUtc > DateTime.UtcNow)
+            {
+                _logger.LogInformation("WebDAV listing served from the folder index — folder: {Name}, images: {Count}, expires: {Expires:HH:mm} UTC",
+                    folderSource.Name, cachedIndex.Identifiers.Count, cachedIndex.ExpiresUtc);
+                return new List<string>(cachedIndex.Identifiers);
+            }
         }
 
         var (username, password) = await _secureStorage.DecryptCredentialsAsync(folderSource);
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var resultSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scanState = new RecursiveScanState();
 
         ExceptionDispatchInfo? failure = null;
         try
         {
-            await ScanWebDavDirectoryRecursiveAsync(folderSource, NormalizeWebDavUrl(folderSource.PathOrUrl), result, visited, resultSet, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password, ct);
+            await ScanWebDavDirectoryRecursiveAsync(folderSource, normalizedUrl, result, visited, resultSet, scanState, currentDepth: 0, maxDepth: AppConstants.MaxWebDavRecursionDepth, username, password, ct);
         }
         catch (OperationCanceledException)
         {
@@ -671,8 +697,13 @@ public class WebDavStorageProvider : IStorageProvider
         }
 
         // Caching an empty or partial walk would hide pictures for the whole TTL after a transient failure.
-        if (failure == null && result.Count > 0)
-            StoreImageIndex(indexKey, result);
+        if (failure == null && !scanState.HadErrors && result.Count > 0)
+        {
+            if (_folderIndexCache != null)
+                await _folderIndexCache.StoreAsync(StorageType.WebDav, folderSource, normalizedUrl, result).ConfigureAwait(false);
+            else
+                StoreImageIndex(GetImageIndexKey(folderSource), result);
+        }
 
         return result;
     }
@@ -774,6 +805,7 @@ public class WebDavStorageProvider : IStorageProvider
         List<string> resultList,
         HashSet<string> visitedUrls,
         HashSet<string> resultSet,
+        RecursiveScanState scanState,
         int currentDepth,
         int maxDepth,
         string username,
@@ -792,6 +824,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             if (!propfind.IsSuccess)
             {
+                scanState.HadErrors = true;
                 // Logged because a stale credential here would otherwise look like an empty folder.
                 if (currentDepth == 0)
                 {
@@ -809,6 +842,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             if (propfind.XmlError != null)
             {
+                scanState.HadErrors = true;
                 _logger.LogWarning("WebDAV list skipped directory — unreadable XML at {Url}: {Message}",
                     propfind.FinalUrl, propfind.XmlError);
                 return;
@@ -833,7 +867,7 @@ public class WebDavStorageProvider : IStorageProvider
 
             foreach (var subUrl in subfolderUrls)
             {
-                await ScanWebDavDirectoryRecursiveAsync(folderSource, subUrl, resultList, visitedUrls, resultSet, currentDepth + 1, maxDepth, username, password, ct);
+                await ScanWebDavDirectoryRecursiveAsync(folderSource, subUrl, resultList, visitedUrls, resultSet, scanState, currentDepth + 1, maxDepth, username, password, ct);
             }
         }
         catch (OperationCanceledException)
@@ -842,6 +876,7 @@ public class WebDavStorageProvider : IStorageProvider
         }
         catch (Exception ex)
         {
+            scanState.HadErrors = true;
             scanFailure = ExceptionDispatchInfo.Capture(ex);
         }
 

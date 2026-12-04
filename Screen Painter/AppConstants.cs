@@ -36,7 +36,11 @@ public static class AppConstants
     public static int MaxWebDavRecursionDepth => Settings.WebDav.MaxRecursionDepth;
 
     public static int DefaultCacheCountPerCollection => Settings.Cache.DefaultCountPerCollection;
+    public static int CacheLowWatermarkCount => Settings.Cache.LowWatermarkCount;
+    public static int CacheMinRetainedCount => Settings.Cache.MinRetainedCount;
     public static long MaxCacheSizeBytes => Settings.Cache.MaxSizeBytes;
+    public static int CloudFolderIndexTtlMinutes => Settings.Cache.FolderIndexTtlMinutes;
+    public static int CacheMaxConsecutiveDownloadFailures => Settings.Cache.MaxConsecutiveDownloadFailures;
 
     public static long DefaultAlarmIntervalMs => Settings.Alarm.IntervalMs;
 

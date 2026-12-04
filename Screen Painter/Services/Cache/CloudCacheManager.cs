@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,43 +9,60 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
 using Screen_Painter.Models;
 using Screen_Painter.Services.Imaging;
+using Screen_Painter.Services.Network;
 using Screen_Painter.Services.Scheduling;
 using Screen_Painter.Services.Storage;
 
 namespace Screen_Painter.Services.Cache;
 
 /// <summary>
-/// Per-collection download cache of cloud images, consumed oldest-first like a queue and refilled
-/// in the background whenever it runs dry or a used image is deleted.
+/// Per-collection sliding download cache of cloud images. Files are retained on disk after apply as
+/// an offline reserve and replaced only when batched background refills succeed after fresh unshown
+/// pictures drop to the low watermark.
 /// </summary>
-public class CloudCacheManager : ICacheManager
+public class CloudCacheManager : ICacheManager, IDisposable
 {
     private readonly IStorageProviderResolver _providerResolver;
     private readonly ILogger<CloudCacheManager> _logger;
     private readonly IAutoFramingService? _autoFraming;
     private readonly IRecentImageHistory _recentHistory;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _refillsInProgress = new();
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> RefillLocks = new();
+    private readonly INetworkConnectivity? _connectivity;
+    private readonly CloudRefillBackoff _backoff = new();
+    private readonly ConcurrentDictionary<string, bool> _refillsInProgress = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RefillLocks = new(StringComparer.OrdinalIgnoreCase);
 
     private const long MinDetectableImageBytes = 4 * 1024;
-
     private const int MaxRemoteCandidateAttempts = 5;
-
-    private const int MaxCandidateAttempts = 5;
 
     public CloudCacheManager(
         IStorageProviderResolver providerResolver,
         ILogger<CloudCacheManager> logger,
         IRecentImageHistory recentHistory,
+        INetworkConnectivity? connectivity = null,
         IAutoFramingService? autoFraming = null)
     {
         _providerResolver = providerResolver;
         _logger = logger;
         _recentHistory = recentHistory;
+        _connectivity = connectivity;
         _autoFraming = autoFraming;
+
+        if (_connectivity != null)
+            _connectivity.ConnectivityRestored += OnConnectivityRestored;
     }
 
-    private string GetCollectionCacheDir(string collectionId)
+    private void OnConnectivityRestored(object? sender, EventArgs e)
+    {
+        _backoff.ResetAll();
+        _logger.LogInformation("Network connectivity restored — cleared cloud cache refill backoff");
+    }
+
+    public void ResetBackoff(string collectionId)
+    {
+        _backoff.Reset(collectionId);
+    }
+
+    private static string GetCollectionCacheDir(string collectionId)
     {
         var dir = Path.Combine(FileSystem.CacheDirectory, "collection_cache", collectionId);
         Directory.CreateDirectory(dir);
@@ -57,28 +75,16 @@ public class CloudCacheManager : ICacheManager
         return Task.FromResult(GetCachedImageFiles(cacheDir).ToList());
     }
 
-    public async Task PreCacheCollectionAsync(WallpaperCollection collection, int targetCacheCount = 10)
+    public Task PreCacheCollectionAsync(WallpaperCollection collection, int? targetCacheCount = null)
     {
-        // A gallery pre-load and an empty-cache rotation can refill the same collection at once and
-        // race over the same renames; serialize them per collection.
-        var gate = RefillLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            var cacheDir = GetCollectionCacheDir(collection.Id);
-            var existingFiles = GetCachedImageFiles(cacheDir);
+        int target = ResolveTargetCount(targetCacheCount);
+        return RefillCoreAsync(collection, target, enforceBackoff: false);
+    }
 
-            if (existingFiles.Length >= targetCacheCount)
-                return;
-
-            var needed = targetCacheCount - existingFiles.Length;
-            _logger.LogInformation("Cache prefill — collection: {Name}, downloading: {Count} images", collection.Name, needed);
-            await DownloadRandomCloudImagesAsync(collection, needed);
-        }
-        finally
-        {
-            gate.Release();
-        }
+    public Task RefillCacheQueueAsync(WallpaperCollection collection, int? targetCacheCount = null)
+    {
+        int target = ResolveTargetCount(targetCacheCount);
+        return RefillCoreAsync(collection, target, enforceBackoff: true);
     }
 
     public async Task<string?> PopNextCachedImageAsync(WallpaperCollection collection)
@@ -88,138 +94,176 @@ public class CloudCacheManager : ICacheManager
     }
 
     public async Task<CachedImage?> PopNextCachedImageInfoAsync(WallpaperCollection collection)
-        => await PopNextCachedImageInfoAsync(collection, _ => true).ConfigureAwait(false);
+    {
+        int target = ResolveTargetCount(null);
+        int lookback = Math.Max(AppConstants.DeduplicationMaxEntriesPerCollection, target * 2);
+        var history = await _recentHistory.GetRecentShownAsync(collection.Id, lookback).ConfigureAwait(false);
+
+        return await PopNextCachedImageInfoAsync(
+            collection,
+            history,
+            collection.AvoidRecentRepeats,
+            AppConstants.DeduplicationRotationWindow,
+            AppConstants.DeduplicationTimeWindowMinutes,
+            AppConstants.DeduplicationMaxDistinctImages).ConfigureAwait(false);
+    }
 
     public Task<CachedImage?> PopNextCachedImageInfoAsync(
         WallpaperCollection collection,
-        Func<string, bool> isAcceptable)
+        IReadOnlyList<ShownImage> recentHistory,
+        bool avoidRecentRepeats,
+        int rotationWindow,
+        int timeWindowMinutes,
+        int poolSize)
     {
         var cacheDir = GetCollectionCacheDir(collection.Id);
-        var allCachedFiles = GetCachedImageFiles(cacheDir);
-        if (allCachedFiles.Length == 0)
+        var entries = GetCachedFileEntries(cacheDir, collection.Id);
+        if (entries.Count == 0)
         {
-            bool hasCloudFolders = collection.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true;
-            if (!hasCloudFolders)
-                return Task.FromResult<CachedImage?>(null);
-
-            bool prefillStarted = _refillsInProgress.TryAdd(collection.Id, true);
-            if (prefillStarted)
+            if (HasActiveCloudFolders(collection))
             {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await PreCacheCollectionAsync(collection);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Background pre-cache failed for {Id}", collection.Id);
-                    }
-                    finally
-                    {
-                        _refillsInProgress.TryRemove(collection.Id, out _);
-                    }
-                });
+                bool started = ScheduleBackgroundRefill(collection, ResolveTargetCount(null));
+                _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
+                    collection.Name, started ? "started" : "skipped/in-progress");
             }
-
-            _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
-                collection.Name, prefillStarted ? "started" : "already in progress");
 
             return Task.FromResult<CachedImage?>(null);
         }
 
-        // The cache is a queue: a rejected candidate steps on to the next-oldest file.
-        var ordered = allCachedFiles
-            .Select(path => new FileInfo(path))
-            .OrderBy(fi => fi.CreationTime)
-            .ToList();
+        var selection = CloudCachePolicy.SelectCandidate(
+            entries,
+            recentHistory,
+            avoidRecentRepeats,
+            rotationWindow,
+            timeWindowMinutes,
+            poolSize,
+            DateTime.UtcNow);
 
-        var selected = SelectCachedCandidateFile(ordered, isAcceptable);
+        if (selection == null)
+            return Task.FromResult<CachedImage?>(null);
 
-        return Task.FromResult<CachedImage?>(new CachedImage(selected.FullName, ImageIdentity.FromFilePath(selected.FullName)));
+        return Task.FromResult<CachedImage?>(
+            new CachedImage(selection.Selected.FilePath, selection.Selected.Key, selection.UsedFallback));
     }
 
-    /// <summary>
-    /// First acceptable file among the oldest few; if all are rejected the oldest is used anyway,
-    /// since refusing to rotate would be worse than an early repeat.
-    /// </summary>
-    private FileInfo SelectCachedCandidateFile(List<FileInfo> ordered, Func<string, bool> isAcceptable)
+    public async Task OnCachedImageAppliedAsync(WallpaperCollection collection, string filePath)
     {
-        int attempts = Math.Min(ordered.Count, MaxCandidateAttempts);
+        if (!HasActiveCloudFolders(collection))
+            return;
 
-        for (int i = 0; i < attempts; i++)
-        {
-            if (isAcceptable(ordered[i].FullName))
-                return ordered[i];
-        }
+        int targetCount = ResolveTargetCount(null);
+        int lowWatermark = AppConstants.CacheLowWatermarkCount;
 
-        _logger.LogDebug("Repeat prevention relaxed — every cached picture is still inside the recent window, using the oldest");
-        return ordered[0];
-    }
-
-    public Task RefillCacheQueueAsync(WallpaperCollection collection, int targetCacheCount = 10)
-    {
         var cacheDir = GetCollectionCacheDir(collection.Id);
-        var currentCount = GetCachedImageFiles(cacheDir).Length;
+        var entries = GetCachedFileEntries(cacheDir, collection.Id);
+        int lookback = Math.Max(AppConstants.DeduplicationMaxEntriesPerCollection, targetCount * 2);
+        var history = await _recentHistory.GetRecentShownAsync(collection.Id, lookback).ConfigureAwait(false);
 
-        if (currentCount < targetCacheCount)
+        int freshCount = CloudCachePolicy.CountFresh(entries, history);
+        if (!CloudCachePolicy.ShouldTriggerRefill(entries.Count, freshCount, targetCount, lowWatermark))
         {
-            return DownloadRandomCloudImagesAsync(collection, targetCacheCount - currentCount);
+            _logger.LogDebug("Cache watermark healthy — collection: {Name}, total: {Total}, fresh: {Fresh}, watermark: {Watermark}",
+                collection.Name, entries.Count, freshCount, lowWatermark);
+            return;
         }
 
-        return Task.CompletedTask;
+        ScheduleBackgroundRefill(collection, targetCount);
     }
 
-    public Task DeleteCachedImageAsync(WallpaperCollection collection, string filePath)
+    private bool ScheduleBackgroundRefill(WallpaperCollection collection, int targetCount)
     {
+        if (_connectivity is { HasNetworkConnection: false })
+        {
+            _logger.LogDebug("Background refill skipped (offline) — collection: {Name}", collection.Name);
+            return false;
+        }
+
+        if (!_backoff.CanAttempt(collection.Id, DateTime.UtcNow))
+        {
+            _logger.LogDebug("Background refill skipped (backoff active) — collection: {Name}", collection.Name);
+            return false;
+        }
+
+        if (!_refillsInProgress.TryAdd(collection.Id, true))
+            return false;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RefillCoreAsync(collection, targetCount, enforceBackoff: true).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Background cache refill failed for collection {Id}", collection.Id);
+            }
+            finally
+            {
+                _refillsInProgress.TryRemove(collection.Id, out _);
+            }
+        });
+
+        return true;
+    }
+
+    private async Task RefillCoreAsync(WallpaperCollection collection, int targetCount, bool enforceBackoff)
+    {
+        if (!HasActiveCloudFolders(collection))
+            return;
+
+        if (_connectivity is { HasNetworkConnection: false })
+        {
+            _logger.LogDebug("Cache refill skipped (offline) — collection: {Name}", collection.Name);
+            return;
+        }
+
+        if (enforceBackoff && !_backoff.CanAttempt(collection.Id, DateTime.UtcNow))
+        {
+            _logger.LogDebug("Cache refill skipped (backoff active) — collection: {Name}", collection.Name);
+            return;
+        }
+
+        // Serialize explicit pre-caches and background watermark refills per collection so they never
+        // duplicate remote listings or race over .part -> target renames.
+        var gate = RefillLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var cacheDir = Path.GetFullPath(GetCollectionCacheDir(collection.Id));
-            if (!cacheDir.EndsWith(Path.DirectorySeparatorChar))
-                cacheDir += Path.DirectorySeparatorChar;
+            if (_connectivity is { HasNetworkConnection: false })
+                return;
 
-            var fullTarget = Path.GetFullPath(filePath);
-            if (!fullTarget.StartsWith(cacheDir, StringComparison.OrdinalIgnoreCase))
-            {
-                _logger.LogWarning("Refused to delete non-cache image path: {Path}", System.IO.Path.GetFileName(filePath));
-                return Task.CompletedTask;
-            }
+            if (enforceBackoff && !_backoff.CanAttempt(collection.Id, DateTime.UtcNow))
+                return;
 
-            if (File.Exists(fullTarget))
-            {
-                File.Delete(fullTarget);
-                _logger.LogDebug("Cache image deleted — path: {Path}", System.IO.Path.GetFileName(fullTarget));
-            }
+            var cacheDir = GetCollectionCacheDir(collection.Id);
+            var existingEntries = GetCachedFileEntries(cacheDir, collection.Id);
+            int lookback = Math.Max(AppConstants.DeduplicationMaxEntriesPerCollection, targetCount * 2);
+            var history = await _recentHistory.GetRecentShownAsync(collection.Id, lookback).ConfigureAwait(false);
+
+            int freshCount = CloudCachePolicy.CountFresh(existingEntries, history);
+            int needed = CloudCachePolicy.ComputeDownloadBudget(freshCount, targetCount);
+
+            if (needed <= 0)
+                return;
+
+            _logger.LogInformation("Cache refill — collection: {Name}, total: {Total}, fresh: {Fresh}, downloading up to: {Count}",
+                collection.Name, existingEntries.Count, freshCount, needed);
+
+            await DownloadBatchAsync(collection, cacheDir, existingEntries, history, needed, targetCount).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        finally
         {
-            _logger.LogWarning(ex, "Failed to delete cached image {Path}", filePath);
+            gate.Release();
         }
-
-        bool hasCloudFolders = collection.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true;
-        if (hasCloudFolders && _refillsInProgress.TryAdd(collection.Id, true))
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RefillCacheQueueAsync(collection);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Background cache refill failed for collection {Id}", collection.Id);
-                }
-                finally
-                {
-                    _refillsInProgress.TryRemove(collection.Id, out _);
-                }
-            });
-        }
-
-        return Task.CompletedTask;
     }
 
-    private async Task DownloadRandomCloudImagesAsync(WallpaperCollection collection, int count)
+    private async Task DownloadBatchAsync(
+        WallpaperCollection collection,
+        string cacheDir,
+        List<CachedFileEntry> existingEntries,
+        List<ShownImage> history,
+        int needed,
+        int targetCount)
     {
         var activeFolders = collection.Folders?.Where(f => f.IsActive).ToList() ?? new List<FolderSource>();
         var cloudFolders = activeFolders.Where(f => f.Type != StorageType.Local).ToList();
@@ -244,7 +288,7 @@ public class CloudCacheManager : ICacheManager
             try
             {
                 var ids = await provider.ListImageIdentifiersAsync(folder).ConfigureAwait(false);
-                if (ids != null && ids.Any())
+                if (ids != null && ids.Count > 0)
                 {
                     folderImages[folder] = ids;
                     _logger.LogInformation("Cache refill — folder {Name} ({Type}) listed {Count} images",
@@ -262,85 +306,227 @@ public class CloudCacheManager : ICacheManager
             }
         }
 
-        if (!folderImages.Any())
+        if (folderImages.Count == 0)
         {
-            _logger.LogWarning("Cache refill — collection: {Name}, no image list available for any cloud folder; {Count} download(s) not attempted",
-                collection.Name, count);
+            var delay = _backoff.RecordFailure(collection.Id, DateTime.UtcNow);
+            _logger.LogWarning("Cache refill — collection: {Name}, no image list available for any cloud folder; backing off for {Minutes:F0} min",
+                collection.Name, delay.TotalMinutes);
             return;
         }
 
-        var cacheDir = GetCollectionCacheDir(collection.Id);
-        var allCloudFoldersWithImages = folderImages.Keys.ToList();
-        int downloaded = 0, alreadyCached = 0, noIdentifier = 0, failed = 0;
+        var cachedKeys = new HashSet<string>(
+            existingEntries.Select(e => e.Key).Where(k => !string.IsNullOrEmpty(k)),
+            StringComparer.OrdinalIgnoreCase);
 
-        for (int i = 0; i < count; i++)
+        var uncachedByFolder = new Dictionary<FolderSource, List<string>>();
+        foreach (var kvp in folderImages)
         {
-            var folder = allCloudFoldersWithImages[Random.Shared.Next(allCloudFoldersWithImages.Count)];
-            var identifiers = folderImages[folder];
+            var uncached = CloudCachePolicy.FilterUncachedCandidates(kvp.Value, cachedKeys, ImageKey.Compute);
+            if (uncached.Count > 0)
+                uncachedByFolder[kvp.Key] = uncached;
+        }
+
+        if (uncachedByFolder.Count == 0)
+        {
+            _backoff.RecordCatalogFullyCached(collection.Id, DateTime.UtcNow);
+            _logger.LogDebug("Cache refill skipped — all remote images for {Name} are already cached locally", collection.Name);
+            return;
+        }
+
+        var eligibleFolders = uncachedByFolder.Keys.ToList();
+        int maxConsecutiveFailures = Math.Max(1, AppConstants.CacheMaxConsecutiveDownloadFailures);
+        int downloaded = 0, failed = 0, consecutiveFailures = 0;
+
+        for (int i = 0; i < needed && eligibleFolders.Count > 0; i++)
+        {
+            if (_connectivity is { HasNetworkConnection: false })
+            {
+                _logger.LogInformation("Cache refill paused (went offline) — collection: {Name}, downloaded: {Downloaded}",
+                    collection.Name, downloaded);
+                break;
+            }
+
+            var folderIndex = Random.Shared.Next(eligibleFolders.Count);
+            var folder = eligibleFolders[folderIndex];
+            var candidates = uncachedByFolder[folder];
             var provider = _providerResolver.Resolve(folder.Type);
 
-            if (provider == null || !identifiers.Any())
+            if (provider == null || candidates.Count == 0)
             {
-                noIdentifier++;
+                eligibleFolders.RemoveAt(folderIndex);
                 continue;
             }
 
-            // Apply the repeat rule at download time too: the last-applied copy was deleted, so the
-            // disk alone can't tell that a picture shouldn't come back yet.
-            var chosenId = await SelectRemoteCandidateAsync(collection, identifiers);
+            var chosenId = SelectRemoteCandidate(collection, candidates, history);
             if (string.IsNullOrEmpty(chosenId))
             {
-                noIdentifier++;
+                eligibleFolders.RemoveAt(folderIndex);
                 continue;
             }
+
+            candidates.Remove(chosenId);
+            if (candidates.Count == 0)
+                eligibleFolders.RemoveAt(folderIndex);
+
+            var stableKey = ImageKey.Compute(chosenId);
+            if (cachedKeys.Contains(stableKey))
+                continue;
 
             var extension = Path.GetExtension(chosenId);
             if (string.IsNullOrEmpty(extension))
                 extension = ".jpg";
 
-            var localFileName = $"{ImageKey.Compute(chosenId)}{extension}";
+            var localFileName = $"{stableKey}{extension}";
             var targetPath = Path.Combine(cacheDir, localFileName);
             var partPath = targetPath + ".part";
 
-            if (File.Exists(targetPath))
-            {
-                alreadyCached++;
-                continue;
-            }
-
             try
             {
-                using var stream = await provider.DownloadImageStreamAsync(folder, chosenId);
+                using var stream = await provider.DownloadImageStreamAsync(folder, chosenId).ConfigureAwait(false);
                 if (stream == null)
                 {
                     failed++;
+                    consecutiveFailures++;
+                    if (consecutiveFailures >= maxConsecutiveFailures)
+                    {
+                        _logger.LogWarning("Cache refill circuit-breaker tripped after {Failures} consecutive failures — collection: {Name}",
+                            consecutiveFailures, collection.Name);
+                        break;
+                    }
                     continue;
                 }
 
-                // Download to .part then rename, so an existing target file is always a complete one.
+                // Download to .part then rename, so an existing target file is always complete.
                 using (var localStream = File.Create(partPath))
                 {
-                    await stream.CopyToAsync(localStream);
+                    await stream.CopyToAsync(localStream).ConfigureAwait(false);
                     // Face detection reads the file right after; it must see complete bytes.
-                    await localStream.FlushAsync();
+                    await localStream.FlushAsync().ConfigureAwait(false);
                 }
 
                 File.Move(partPath, targetPath, overwrite: true);
+                File.SetLastWriteTimeUtc(targetPath, DateTime.UtcNow);
 
                 downloaded++;
-                await WarmAutoFramingAsync(targetPath, chosenId, collection);
-                EnforceCacheSizeLimit(cacheDir);
+                consecutiveFailures = 0;
+                cachedKeys.Add(stableKey);
+
+                await WarmAutoFramingAsync(targetPath, stableKey, collection).ConfigureAwait(false);
+
+                // Replace already-shown cached files only after a fresh replacement is safely on disk.
+                PruneReplacedConsumedFiles(cacheDir, collection.Id, history, targetCount);
             }
             catch (Exception ex)
             {
                 failed++;
+                consecutiveFailures++;
                 TryDeletePartialDownload(partPath);
                 _logger.LogWarning(ex, "Failed to download image {Id} from the cloud provider", chosenId);
+
+                if (consecutiveFailures >= maxConsecutiveFailures)
+                {
+                    _logger.LogWarning("Cache refill circuit-breaker tripped after {Failures} consecutive failures — collection: {Name}",
+                        consecutiveFailures, collection.Name);
+                    break;
+                }
             }
         }
 
-        _logger.LogInformation("Cache refill finished — collection: {Name}, downloaded: {Downloaded}, already cached: {Cached}, no candidate: {NoCandidate}, failed: {Failed}",
-            collection.Name, downloaded, alreadyCached, noIdentifier, failed);
+        if (downloaded > 0)
+        {
+            _backoff.RecordSuccess(collection.Id);
+            EnforceCacheSizeLimit();
+        }
+        else if (failed > 0)
+        {
+            var delay = _backoff.RecordFailure(collection.Id, DateTime.UtcNow);
+            _logger.LogWarning("Cache refill failed with 0 downloads — collection: {Name}, backing off for {Minutes:F0} min",
+                collection.Name, delay.TotalMinutes);
+        }
+
+        _logger.LogInformation("Cache refill finished — collection: {Name}, downloaded: {Downloaded}, failed: {Failed}",
+            collection.Name, downloaded, failed);
+    }
+
+    private void PruneReplacedConsumedFiles(
+        string cacheDir,
+        string collectionId,
+        List<ShownImage> history,
+        int targetCount)
+    {
+        var currentEntries = GetCachedFileEntries(cacheDir, collectionId);
+        var toPrune = CloudCachePolicy.SelectConsumedFilesToPrune(
+            currentEntries,
+            history,
+            targetCount,
+            AppConstants.CacheMinRetainedCount);
+
+        foreach (var entry in toPrune)
+        {
+            TryDeleteCacheFile(cacheDir, entry.FilePath);
+        }
+    }
+
+    private void TryDeleteCacheFile(string cacheDir, string filePath)
+    {
+        try
+        {
+            var normalizedDir = Path.GetFullPath(cacheDir);
+            if (!normalizedDir.EndsWith(Path.DirectorySeparatorChar))
+                normalizedDir += Path.DirectorySeparatorChar;
+
+            var fullTarget = Path.GetFullPath(filePath);
+            if (!fullTarget.StartsWith(normalizedDir, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("Refused to delete non-cache image path: {Path}", Path.GetFileName(filePath));
+                return;
+            }
+
+            if (File.Exists(fullTarget))
+            {
+                File.Delete(fullTarget);
+                _logger.LogDebug("Replaced consumed cache image — path: {Path}", Path.GetFileName(fullTarget));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to delete replaced cached image {Path}", Path.GetFileName(filePath));
+        }
+    }
+
+    private static bool HasActiveCloudFolders(WallpaperCollection collection)
+        => collection?.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true;
+
+    private static int ResolveTargetCount(int? requestedCount)
+        => Math.Max(1, requestedCount ?? AppConstants.DefaultCacheCountPerCollection);
+
+    private static List<CachedFileEntry> GetCachedFileEntries(string cacheDir, string collectionId)
+    {
+        var files = GetCachedImageFiles(cacheDir);
+        var entries = new List<CachedFileEntry>(files.Length);
+
+        for (int i = 0; i < files.Length; i++)
+        {
+            try
+            {
+                var fi = new FileInfo(files[i]);
+                if (!fi.Exists)
+                    continue;
+
+                entries.Add(new CachedFileEntry(
+                    fi.FullName,
+                    ImageIdentity.FromFilePath(fi.FullName),
+                    fi.LastWriteTimeUtc,
+                    fi.Length,
+                    collectionId));
+            }
+            catch
+            {
+                // Skip files vanishing concurrently.
+            }
+        }
+
+        return entries;
     }
 
     /// <summary>
@@ -375,26 +561,22 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// A few random draws for an identifier not applied recently; if every draw is rejected the
-    /// least recently applied picture wins.
+    /// A few random draws for an uncached identifier not applied recently; if every draw is rejected,
+    /// the least recently applied picture wins.
     /// </summary>
-    private async Task<string?> SelectRemoteCandidateAsync(
+    private static string? SelectRemoteCandidate(
         WallpaperCollection collection,
-        List<string> identifiers)
+        List<string> identifiers,
+        IReadOnlyList<ShownImage> history)
     {
-        if (!collection.AvoidRecentRepeats || identifiers.Count == 0)
-            return identifiers.Count == 0 ? null : identifiers[Random.Shared.Next(identifiers.Count)];
+        if (identifiers.Count == 0)
+            return null;
+
+        if (!collection.AvoidRecentRepeats || history.Count == 0)
+            return identifiers[Random.Shared.Next(identifiers.Count)];
 
         int rotationWindow = AppConstants.DeduplicationRotationWindow;
         int timeWindowMinutes = AppConstants.DeduplicationTimeWindowMinutes;
-
-        var history = await _recentHistory.GetRecentShownAsync(
-            collection.Id,
-            Math.Min(rotationWindow + 1, AppConstants.DeduplicationMaxEntriesPerCollection));
-
-        if (history.Count == 0)
-            return identifiers[Random.Shared.Next(identifiers.Count)];
-
         int attempts = Math.Min(identifiers.Count, MaxRemoteCandidateAttempts);
 
         for (int i = 0; i < attempts; i++)
@@ -417,13 +599,13 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Runs face detection right after download, the only time the file and its remote id are
-    /// together, and keeps inference off the apply path. Tiny files are skipped so a placeholder
-    /// can't cache an empty result; failures are fine since apply detects lazily.
+    /// Runs face/attention detection right after download using the exact hashed identity
+    /// (<see cref="ImageKey.Compute"/>) that apply-time lookups derive from the cached filename,
+    /// keeping inference off the apply path with 100% cache hits.
     /// </summary>
-    private async Task WarmAutoFramingAsync(string filePath, string remoteIdentifier, WallpaperCollection collection)
+    private async Task WarmAutoFramingAsync(string filePath, string stableDetectionKey, WallpaperCollection collection)
     {
-        if (_autoFraming == null || string.IsNullOrEmpty(remoteIdentifier))
+        if (_autoFraming == null || !collection.AutoFramingEnabled || string.IsNullOrEmpty(stableDetectionKey))
             return;
 
         try
@@ -432,7 +614,7 @@ public class CloudCacheManager : ICacheManager
             if (!info.Exists || info.Length < MinDetectableImageBytes)
                 return;
 
-            await _autoFraming.ResolveAsync(collection, filePath, remoteIdentifier, new ImageFramingConfig())
+            await _autoFraming.ResolveAsync(collection, filePath, stableDetectionKey, new ImageFramingConfig())
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -442,45 +624,63 @@ public class CloudCacheManager : ICacheManager
     }
 
     /// <summary>
-    /// Evicts oldest files across all collections until under the limit. Runs after every download
-    /// (not throttled) because a download is exactly what crosses the limit.
+    /// Runs once per download batch to stay under <see cref="AppConstants.MaxCacheSizeBytes"/> while
+    /// protecting each collection's offline reserve floor first.
     /// </summary>
-    private void EnforceCacheSizeLimit(string cacheDir)
+    private void EnforceCacheSizeLimit()
     {
         try
         {
-            long totalSize = 0;
-            var allFiles = new List<FileInfo>();
+            var allFiles = new List<CachedFileEntry>();
             var rootCache = Path.Combine(FileSystem.CacheDirectory, "collection_cache");
 
             if (Directory.Exists(rootCache))
             {
                 foreach (var dir in Directory.GetDirectories(rootCache))
                 {
+                    var collectionId = Path.GetFileName(dir);
                     foreach (var file in Directory.GetFiles(dir))
                     {
-                        var fi = new FileInfo(file);
-                        totalSize += fi.Length;
-                        allFiles.Add(fi);
+                        try
+                        {
+                            var fi = new FileInfo(file);
+                            if (!fi.Exists)
+                                continue;
+
+                            allFiles.Add(new CachedFileEntry(
+                                fi.FullName,
+                                ImageIdentity.FromFilePath(fi.FullName),
+                                fi.LastWriteTimeUtc,
+                                fi.Length,
+                                collectionId));
+                        }
+                        catch
+                        {
+                        }
                     }
                 }
             }
 
-            if (totalSize <= AppConstants.MaxCacheSizeBytes)
+            var evictions = CloudCachePolicy.SelectFilesToEvictForSizeLimit(
+                allFiles,
+                AppConstants.MaxCacheSizeBytes,
+                AppConstants.CacheMinRetainedCount);
+
+            if (evictions.Count == 0)
                 return;
 
-            allFiles.Sort((a, b) => a.CreationTime.CompareTo(b.CreationTime));
             int evicted = 0;
             long freedBytes = 0;
-            foreach (var file in allFiles)
+            foreach (var entry in evictions)
             {
                 try
                 {
-                    long size = file.Length;
-                    file.Delete();
-                    totalSize -= size;
-                    freedBytes += size;
-                    evicted++;
+                    if (File.Exists(entry.FilePath))
+                    {
+                        File.Delete(entry.FilePath);
+                        freedBytes += entry.SizeBytes;
+                        evicted++;
+                    }
                 }
                 catch (IOException)
                 {
@@ -488,18 +688,24 @@ public class CloudCacheManager : ICacheManager
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    // Keep walking instead of aborting the eviction.
                 }
-                if (totalSize <= AppConstants.MaxCacheSizeBytes)
-                    break;
             }
 
-            _logger.LogInformation("Cache eviction: deleted {Count} files, freed {Size}MB to stay under limit",
-                evicted, freedBytes / (1024 * 1024));
+            if (evicted > 0)
+            {
+                _logger.LogInformation("Cache eviction: deleted {Count} files, freed {Size}MB to stay under limit",
+                    evicted, freedBytes / (1024 * 1024));
+            }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Cache size enforcement failed: {Message}", ex.Message);
         }
+    }
+
+    public void Dispose()
+    {
+        if (_connectivity != null)
+            _connectivity.ConnectivityRestored -= OnConnectivityRestored;
     }
 }

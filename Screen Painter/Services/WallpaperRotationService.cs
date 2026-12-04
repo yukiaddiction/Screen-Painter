@@ -47,7 +47,8 @@ public class WallpaperRotationService : IWallpaperRotationService
 
     /// <summary>
     /// Applies the next image that passes the repeat rule from cloud cache and/or active local folders.
-    /// A cached cloud file is deleted once applied; only successful applies are recorded as shown.
+    /// Cached cloud files are kept on disk as an offline reserve and replaced only when a watermarked
+    /// refill succeeds; only successful applies are recorded as shown.
     /// </summary>
     public async Task<bool> RotateCollectionWallpaperAsync(
         WallpaperCollection collection,
@@ -74,6 +75,7 @@ public class WallpaperRotationService : IWallpaperRotationService
             {
                 nextImagePath = cached.FilePath;
                 isCached = true;
+                usedFallback = cached.UsedFallback;
             }
         }
 
@@ -94,6 +96,7 @@ public class WallpaperRotationService : IWallpaperRotationService
             {
                 nextImagePath = cached.FilePath;
                 isCached = true;
+                usedFallback = cached.UsedFallback;
             }
         }
 
@@ -119,19 +122,19 @@ public class WallpaperRotationService : IWallpaperRotationService
             isCached ? null : ImageIdentity.FromFilePath(nextImagePath));
         var success = await _wallpaperService.ApplyWallpaperAsync(nextImagePath, target, framing, fastApply);
 
-        if (success && isCached)
-        {
-            await _cacheManager.DeleteCachedImageAsync(collection, nextImagePath);
-        }
-        else if (!success)
-        {
-            _logger.LogWarning("Wallpaper apply failed — collection: {Name}, target: {Target}", collection.Name, target);
-        }
-
         if (success)
         {
-            // Identity comes from the path alone, so it still works after the cached file was deleted above.
+            // Record applied history first so watermark calculation sees this file as consumed.
             await _recentHistory.RecordAppliedAsync(collection.Id, nextImagePath);
+
+            if (isCached)
+            {
+                await _cacheManager.OnCachedImageAppliedAsync(collection, nextImagePath);
+            }
+        }
+        else
+        {
+            _logger.LogWarning("Wallpaper apply failed — collection: {Name}, target: {Target}", collection.Name, target);
         }
 
         return success;
@@ -143,13 +146,11 @@ public class WallpaperRotationService : IWallpaperRotationService
     {
         var cached = await _cacheManager.PopNextCachedImageInfoAsync(
             collection,
-            filePath => RepeatGuard.CanApply(
-                repeatDecision.History,
-                ImageIdentity.FromFilePath(filePath),
-                repeatDecision.RotationWindow,
-                repeatDecision.TimeWindowMinutes,
-                repeatDecision.PoolSize,
-                System.DateTime.UtcNow));
+            repeatDecision.History,
+            repeatDecision.IsActive,
+            repeatDecision.RotationWindow,
+            repeatDecision.TimeWindowMinutes,
+            repeatDecision.PoolSize);
 
         return cached != null && !string.IsNullOrEmpty(cached.FilePath) ? cached : null;
     }
@@ -218,21 +219,20 @@ public class WallpaperRotationService : IWallpaperRotationService
     /// <summary>Read once per rotation so every candidate is judged against the same history snapshot.</summary>
     private async Task<RepeatDecision> ResolveRepeatDecisionAsync(WallpaperCollection collection)
     {
-        if (!collection.AvoidRecentRepeats)
-            return RepeatDecision.Inactive;
-
         int rotationWindow = AppConstants.DeduplicationRotationWindow;
         int timeWindowMinutes = AppConstants.DeduplicationTimeWindowMinutes;
 
-        // Entries further back than the rotation window can never block a pick, so they aren't read.
-        int lookback = System.Math.Min(
-            rotationWindow + 1,
-            AppConstants.DeduplicationMaxEntriesPerCollection);
+        // Read enough entries to cover both the repeat window and the rolling cloud cache reserve,
+        // so fresh-first selection and offline least-recently-shown cycling stay accurate even if
+        // AvoidRecentRepeats is toggled off.
+        int lookback = System.Math.Max(
+            AppConstants.DeduplicationMaxEntriesPerCollection,
+            AppConstants.DefaultCacheCountPerCollection * 2);
 
         var history = await _recentHistory.GetRecentShownAsync(collection.Id, lookback);
 
         return new RepeatDecision(
-            true,
+            collection.AvoidRecentRepeats,
             history,
             rotationWindow,
             timeWindowMinutes,

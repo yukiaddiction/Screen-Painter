@@ -8,6 +8,7 @@ using Screen_Painter.Services;
 using Screen_Painter.Services.Cache;
 using Screen_Painter.Services.Imaging;
 using Screen_Painter.Services.Logging;
+using Screen_Painter.Services.Network;
 using Screen_Painter.Services.Scheduling;
 using Screen_Painter.Services.Security;
 using Screen_Painter.Services.Storage;
@@ -68,6 +69,11 @@ public static class MauiProgram
         builder.Services.AddSingleton<ISecureStorageFacade>(MauiSecureStorageFacade.Instance);
         builder.Services.AddSingleton<ISecureStorageService, SecureStorageService>();
         builder.Services.AddSingleton<ICloudAccountService, CloudAccountService>();
+        builder.Services.AddSingleton<INetworkConnectivity, MauiNetworkConnectivity>();
+        builder.Services.AddSingleton<ICloudFolderIndexCache>(sp => new CloudFolderIndexCache(
+            System.IO.Path.Combine(Microsoft.Maui.Storage.FileSystem.CacheDirectory, "folder_indexes"),
+            System.TimeSpan.FromMinutes(System.Math.Max(1, AppConstants.CloudFolderIndexTtlMinutes)),
+            logger: sp.GetRequiredService<ILogger<CloudFolderIndexCache>>()));
         builder.Services.AddSingleton<IStorageProvider, LocalStorageProvider>();
         builder.Services.AddSingleton<IStorageProvider, WebDavStorageProvider>();
         builder.Services.AddSingleton<IStorageProvider, OAuthStorageProvider>();

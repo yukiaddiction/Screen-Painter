@@ -42,6 +42,9 @@
     <Compile Include="..\Screen Painter\Services\Cache\ShownImage.cs" />
     <Compile Include="..\Screen Painter\Services\Cache\RecentImageEntry.cs" />
     <Compile Include="..\Screen Painter\Services\Cache\RecentImageHistory.cs" />
+    <Compile Include="..\Screen Painter\Services\Cache\CloudCachePolicy.cs" />
+    <Compile Include="..\Screen Painter\Services\Cache\CloudRefillBackoff.cs" />
+    <Compile Include="..\Screen Painter\Services\Storage\CloudFolderIndexCache.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\FaceDetection.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\VisualAttentionAnalyzer.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\AutoFramingOptions.cs" />
