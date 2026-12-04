@@ -64,3 +64,4 @@ nunit-*.xml
 
 # AI coding agent scratch files (must never be committed by the CI job)
 .aider*
+*.md
