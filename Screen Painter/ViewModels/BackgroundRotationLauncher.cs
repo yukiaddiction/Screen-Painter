@@ -4,39 +4,24 @@ using System.Diagnostics;
 namespace Screen_Painter.ViewModels;
 
 /// <summary>
-/// Default <see cref="IBackgroundRotationLauncher"/>: starts the Android foreground service the
-/// first time a collection becomes active.
+/// Default <see cref="IBackgroundRotationLauncher"/>: starts the Android foreground service whenever
+/// it is not currently running, or nudges a running instance to refresh its polling/timer plan immediately.
 /// </summary>
 public sealed class BackgroundRotationLauncher : IBackgroundRotationLauncher
 {
-#if ANDROID
-    private static int _started;
-#endif
-
-    /// <summary>
-    /// Starts the service at most once per process; a second start would only stack another
-    /// OnStartCommand on the same instance.
-    /// </summary>
     public void StartIfNeeded()
     {
 #if ANDROID
-        if (Volatile.Read(ref _started) == 1)
-            return;
-
         try
         {
-            var context = global::Android.App.Application.Context;
-            var intent = new global::Android.Content.Intent(context, typeof(Platforms.Android.WallpaperForegroundService));
-            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+            if (Platforms.Android.WallpaperForegroundService.IsRunning)
             {
-                context.StartForegroundService(intent);
-            }
-            else
-            {
-                context.StartService(intent);
+                Platforms.Android.WallpaperForegroundService.NotifyConfigurationChanged();
+                return;
             }
 
-            Volatile.Write(ref _started, 1);
+            var context = global::Android.App.Application.Context;
+            Platforms.Android.ServiceStarter.Start(context);
         }
         catch (Exception ex)
         {

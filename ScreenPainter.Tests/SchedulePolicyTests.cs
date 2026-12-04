@@ -132,4 +132,45 @@ public class SchedulePolicyTests
         Assert.True(SchedulePolicy.IsWithinSchedule(true, Array.Empty<DayOfWeek>(), DayStart, DayEnd, At(12, 0)));
         Assert.False(SchedulePolicy.IsWithinSchedule(true, null, DayStart, DayEnd, At(20, 0)));
     }
+
+    [Fact]
+    public void ComputeNextTimerDueUtc_Unscheduled_ReturnsIntervalAfterLastRotation()
+    {
+        var collection = new Screen_Painter.Models.WallpaperCollection
+        {
+            IsEnabled = true,
+            IsTimerEnabled = true,
+            TimerIntervalMinutes = 15,
+            IsScheduleEnabled = false
+        };
+        var nowUtc = new DateTime(2026, 1, 5, 5, 0, 0, DateTimeKind.Utc);
+        var localNow = new DateTime(2026, 1, 5, 12, 0, 0, DateTimeKind.Local);
+        var lastUtc = nowUtc.AddMinutes(-5);
+
+        var next = SchedulePolicy.ComputeNextTimerDueUtc(collection, lastUtc, nowUtc, localNow);
+
+        Assert.Equal(nowUtc.AddMinutes(10), next);
+    }
+
+    [Fact]
+    public void ComputeNextTimerDueUtc_OutsideSchedule_JumpsToNextScheduleStart()
+    {
+        var collection = new Screen_Painter.Models.WallpaperCollection
+        {
+            IsEnabled = true,
+            IsTimerEnabled = true,
+            TimerIntervalMinutes = 15,
+            IsScheduleEnabled = true,
+            ScheduleDays = new System.Collections.Generic.List<DayOfWeek> { DayOfWeek.Monday, DayOfWeek.Wednesday },
+            ScheduleStartTime = new TimeSpan(9, 0, 0),
+            ScheduleEndTime = new TimeSpan(17, 0, 0)
+        };
+        // Monday 18:00 local (UTC+7 -> 11:00 UTC): next window starts Wednesday 09:00 local (+39 hours).
+        var localNow = new DateTime(2026, 1, 5, 18, 0, 0, DateTimeKind.Unspecified);
+        var nowUtc = new DateTime(2026, 1, 5, 11, 0, 0, DateTimeKind.Utc);
+
+        var next = SchedulePolicy.ComputeNextTimerDueUtc(collection, nowUtc.AddHours(-1), nowUtc, localNow);
+
+        Assert.Equal(nowUtc.AddHours(39), next);
+    }
 }

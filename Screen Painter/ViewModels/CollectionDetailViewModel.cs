@@ -31,6 +31,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
     private readonly IDialogService _dialogs;
     private readonly ILocalFolderPicker _localFolderPicker;
     private readonly IPermissionService _permissions;
+    private readonly IBackgroundRotationLauncher _rotationLauncher;
 
     private string _collectionId = string.Empty;
     private WallpaperCollection _currentCollection = new();
@@ -226,7 +227,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         IWallpaperActionService wallpaperActions,
         ILocalFolderPicker localFolderPicker,
         IPermissionService permissions,
-        IDialogService? dialogService = null)
+        IDialogService? dialogService = null,
+        IBackgroundRotationLauncher? rotationLauncher = null)
     {
         _scheduler = scheduler;
         _secureStorage = secureStorage;
@@ -237,6 +239,7 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         _localFolderPicker = localFolderPicker;
         _permissions = permissions;
         _dialogs = dialogService ?? new ShellDialogService();
+        _rotationLauncher = rotationLauncher ?? new BackgroundRotationLauncher();
         Title = "Edit Collection";
 
         Days = new List<WeekdayChip>
@@ -490,6 +493,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
         await RefreshFramingFromStoreAsync();
         await _scheduler.SaveCollectionAsync(CurrentCollection);
         _isNew = false;
+        if (CurrentCollection.IsEnabled)
+            _rotationLauncher.StartIfNeeded();
         var collectionToCache = CurrentCollection;
         _ = Task.Run(async () =>
         {
@@ -520,6 +525,8 @@ public class CollectionDetailViewModel : BaseViewModel, IQueryAttributable
             await RefreshFramingFromStoreAsync();
             await _scheduler.SaveCollectionAsync(CurrentCollection);
             _isNew = false;
+            if (CurrentCollection.IsEnabled)
+                _rotationLauncher.StartIfNeeded();
             await _cacheManager.PreCacheCollectionAsync(CurrentCollection, 1);
 
             string? selectedImage = null;

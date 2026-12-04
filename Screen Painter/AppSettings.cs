@@ -35,7 +35,7 @@ public class WallpaperSettings
 public class ForegroundServiceSettings
 {
     public int PollingIntervalSeconds { get; set; } = 10;
-    public int OnVisiblePollingIntervalSeconds { get; set; } = 15;
+    public int OnVisiblePollingIntervalSeconds { get; set; } = 2;
     public int IdlePollingIntervalSeconds { get; set; } = 30;
 }
 

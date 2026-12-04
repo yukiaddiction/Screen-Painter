@@ -36,6 +36,14 @@
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 	<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+	<!-- Package visibility for launcher discovery (CATEGORY_HOME) on Android 11+ (API 30+). -->
+	<queries>
+		<intent>
+			<action android:name="android.intent.action.MAIN" />
+			<category android:name="android.intent.category.HOME" />
+		</intent>
+	</queries>
+
 	<application android:allowBackup="false" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
 		<!-- specialUse FGS type: exempt from the 6h/day dataSync timeout on Android 14/15. -->
 		<!-- The subtype property declares the reason for Play Store review. -->

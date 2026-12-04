@@ -90,7 +90,7 @@ public class CloudCacheManager : ICacheManager
     public async Task<CachedImage?> PopNextCachedImageInfoAsync(WallpaperCollection collection)
         => await PopNextCachedImageInfoAsync(collection, _ => true).ConfigureAwait(false);
 
-    public async Task<CachedImage?> PopNextCachedImageInfoAsync(
+    public Task<CachedImage?> PopNextCachedImageInfoAsync(
         WallpaperCollection collection,
         Func<string, bool> isAcceptable)
     {
@@ -98,6 +98,10 @@ public class CloudCacheManager : ICacheManager
         var allCachedFiles = GetCachedImageFiles(cacheDir);
         if (allCachedFiles.Length == 0)
         {
+            bool hasCloudFolders = collection.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true;
+            if (!hasCloudFolders)
+                return Task.FromResult<CachedImage?>(null);
+
             bool prefillStarted = _refillsInProgress.TryAdd(collection.Id, true);
             if (prefillStarted)
             {
@@ -121,22 +125,7 @@ public class CloudCacheManager : ICacheManager
             _logger.LogWarning("Cache empty — collection: {Name}, refill {State}",
                 collection.Name, prefillStarted ? "started" : "already in progress");
 
-            var localFolder = collection.Folders?.FirstOrDefault(f => f.IsActive && f.Type == StorageType.Local);
-            if (localFolder != null)
-            {
-                var provider = _providerResolver.ResolveLocal();
-                if (provider != null)
-                {
-                    var files = await provider.ListImageIdentifiersAsync(localFolder);
-                    if (files != null && files.Any())
-                    {
-                        var localPath = files[Random.Shared.Next(files.Count)];
-                        return new CachedImage(localPath, ImageIdentity.FromFilePath(localPath));
-                    }
-                }
-            }
-
-            return null;
+            return Task.FromResult<CachedImage?>(null);
         }
 
         // The cache is a queue: a rejected candidate steps on to the next-oldest file.
@@ -147,7 +136,7 @@ public class CloudCacheManager : ICacheManager
 
         var selected = SelectCachedCandidateFile(ordered, isAcceptable);
 
-        return new CachedImage(selected.FullName, ImageIdentity.FromFilePath(selected.FullName));
+        return Task.FromResult<CachedImage?>(new CachedImage(selected.FullName, ImageIdentity.FromFilePath(selected.FullName)));
     }
 
     /// <summary>
@@ -185,10 +174,21 @@ public class CloudCacheManager : ICacheManager
     {
         try
         {
-            if (File.Exists(filePath))
+            var cacheDir = Path.GetFullPath(GetCollectionCacheDir(collection.Id));
+            if (!cacheDir.EndsWith(Path.DirectorySeparatorChar))
+                cacheDir += Path.DirectorySeparatorChar;
+
+            var fullTarget = Path.GetFullPath(filePath);
+            if (!fullTarget.StartsWith(cacheDir, StringComparison.OrdinalIgnoreCase))
             {
-                File.Delete(filePath);
-                _logger.LogDebug("Cache image deleted — path: {Path}", System.IO.Path.GetFileName(filePath));
+                _logger.LogWarning("Refused to delete non-cache image path: {Path}", System.IO.Path.GetFileName(filePath));
+                return Task.CompletedTask;
+            }
+
+            if (File.Exists(fullTarget))
+            {
+                File.Delete(fullTarget);
+                _logger.LogDebug("Cache image deleted — path: {Path}", System.IO.Path.GetFileName(fullTarget));
             }
         }
         catch (Exception ex)
@@ -196,7 +196,8 @@ public class CloudCacheManager : ICacheManager
             _logger.LogWarning(ex, "Failed to delete cached image {Path}", filePath);
         }
 
-        if (_refillsInProgress.TryAdd(collection.Id, true))
+        bool hasCloudFolders = collection.Folders?.Any(f => f.IsActive && f.Type != StorageType.Local) == true;
+        if (hasCloudFolders && _refillsInProgress.TryAdd(collection.Id, true))
         {
             _ = Task.Run(async () =>
             {

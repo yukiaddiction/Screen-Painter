@@ -13,7 +13,8 @@ namespace Screen_Painter.Services;
 
 public interface IWallpaperRotationService
 {
-    Task RotateCollectionWallpaperAsync(
+    /// <summary>Returns true only when an image was selected and successfully applied to the device.</summary>
+    Task<bool> RotateCollectionWallpaperAsync(
         WallpaperCollection collection,
         TargetScreen target,
         bool fastApply = false);
@@ -27,8 +28,6 @@ public class WallpaperRotationService : IWallpaperRotationService
     private readonly IFramingOverrideService _framingOverrides;
     private readonly IRecentImageHistory _recentHistory;
     private readonly ILogger<WallpaperRotationService> _logger;
-
-    private const int MaxCandidateAttempts = 5;
 
     public WallpaperRotationService(
         IWallpaperService wallpaperService,
@@ -47,10 +46,10 @@ public class WallpaperRotationService : IWallpaperRotationService
     }
 
     /// <summary>
-    /// Applies the next cached image that passes the repeat rule, falling back to a local folder.
-    /// A cached file is deleted once applied; only successful applies are recorded as shown.
+    /// Applies the next image that passes the repeat rule from cloud cache and/or active local folders.
+    /// A cached cloud file is deleted once applied; only successful applies are recorded as shown.
     /// </summary>
-    public async Task RotateCollectionWallpaperAsync(
+    public async Task<bool> RotateCollectionWallpaperAsync(
         WallpaperCollection collection,
         TargetScreen target,
         bool fastApply = false)
@@ -60,6 +59,88 @@ public class WallpaperRotationService : IWallpaperRotationService
         bool isCached = false;
         bool usedFallback = false;
 
+        var activeFolders = collection.Folders?.Where(f => f.IsActive).ToList() ?? new List<FolderSource>();
+        var activeLocalFolders = activeFolders.Where(f => f.Type == StorageType.Local).ToList();
+        var activeCloudCount = activeFolders.Count - activeLocalFolders.Count;
+
+        bool preferCloudFirst = activeCloudCount > 0 &&
+            (activeLocalFolders.Count == 0 ||
+             System.Random.Shared.Next(activeCloudCount + activeLocalFolders.Count) < activeCloudCount);
+
+        if (preferCloudFirst)
+        {
+            var cached = await TryPopCachedCloudImageAsync(collection, repeatDecision);
+            if (cached != null)
+            {
+                nextImagePath = cached.FilePath;
+                isCached = true;
+            }
+        }
+
+        if (string.IsNullOrEmpty(nextImagePath) && activeLocalFolders.Count > 0)
+        {
+            var localPick = await TryPickLocalImageAsync(activeLocalFolders, repeatDecision);
+            if (localPick != null)
+            {
+                nextImagePath = localPick.Path;
+                usedFallback = localPick.UsedFallback;
+            }
+        }
+
+        if (string.IsNullOrEmpty(nextImagePath) && !preferCloudFirst && activeCloudCount > 0)
+        {
+            var cached = await TryPopCachedCloudImageAsync(collection, repeatDecision);
+            if (cached != null)
+            {
+                nextImagePath = cached.FilePath;
+                isCached = true;
+            }
+        }
+
+        if (string.IsNullOrEmpty(nextImagePath))
+        {
+            _logger.LogWarning("No image found for rotation — collection: {Name}, target: {Target}", collection.Name, target);
+            return false;
+        }
+
+        var source = isCached ? "cache" : "local";
+        _logger.LogInformation("Wallpaper rotation — collection: {Name}, target: {Target}, source: {Source}, image: {Path}",
+            collection.Name, target, source, System.IO.Path.GetFileName(nextImagePath));
+
+        if (usedFallback)
+        {
+            _logger.LogInformation("Repeat prevention relaxed — every picture was still inside the recent window, falling back to the oldest one. collection: {Name}",
+                collection.Name);
+        }
+
+        var framing = await _framingOverrides.ResolveFramingAsync(
+            collection,
+            nextImagePath,
+            isCached ? null : ImageIdentity.FromFilePath(nextImagePath));
+        var success = await _wallpaperService.ApplyWallpaperAsync(nextImagePath, target, framing, fastApply);
+
+        if (success && isCached)
+        {
+            await _cacheManager.DeleteCachedImageAsync(collection, nextImagePath);
+        }
+        else if (!success)
+        {
+            _logger.LogWarning("Wallpaper apply failed — collection: {Name}, target: {Target}", collection.Name, target);
+        }
+
+        if (success)
+        {
+            // Identity comes from the path alone, so it still works after the cached file was deleted above.
+            await _recentHistory.RecordAppliedAsync(collection.Id, nextImagePath);
+        }
+
+        return success;
+    }
+
+    private async Task<CachedImage?> TryPopCachedCloudImageAsync(
+        WallpaperCollection collection,
+        RepeatDecision repeatDecision)
+    {
         var cached = await _cacheManager.PopNextCachedImageInfoAsync(
             collection,
             filePath => RepeatGuard.CanApply(
@@ -70,69 +151,29 @@ public class WallpaperRotationService : IWallpaperRotationService
                 repeatDecision.PoolSize,
                 System.DateTime.UtcNow));
 
-        if (cached != null && !string.IsNullOrEmpty(cached.FilePath))
+        return cached != null && !string.IsNullOrEmpty(cached.FilePath) ? cached : null;
+    }
+
+    private async Task<LocalCandidate?> TryPickLocalImageAsync(
+        List<FolderSource> activeLocalFolders,
+        RepeatDecision repeatDecision)
+    {
+        var localProvider = _providerResolver.ResolveLocal();
+        if (localProvider == null)
+            return null;
+
+        var pooledFiles = new List<string>();
+        foreach (var folder in activeLocalFolders)
         {
-            nextImagePath = cached.FilePath;
-            isCached = true;
+            var files = await localProvider.ListImageIdentifiersAsync(folder);
+            if (files != null && files.Count > 0)
+                pooledFiles.AddRange(files);
         }
 
-        if (string.IsNullOrEmpty(nextImagePath) && collection.Folders != null)
-        {
-            var localProvider = _providerResolver.ResolveLocal();
-            if (localProvider != null)
-            {
-                foreach (var folder in collection.Folders)
-                {
-                    if (folder.Type != StorageType.Local) continue;
-                    var files = await localProvider.ListImageIdentifiersAsync(folder);
-                    if (files != null && files.Any())
-                    {
-                        var pick = SelectLocalCandidate(files, repeatDecision);
-                        nextImagePath = pick.Path;
-                        usedFallback = pick.UsedFallback;
-                        break;
-                    }
-                }
-            }
-        }
+        if (pooledFiles.Count == 0)
+            return null;
 
-        if (!string.IsNullOrEmpty(nextImagePath))
-        {
-            var source = isCached ? "cache" : "local";
-            _logger.LogInformation("Wallpaper rotation — collection: {Name}, target: {Target}, source: {Source}, image: {Path}",
-                collection.Name, target, source, System.IO.Path.GetFileName(nextImagePath));
-
-            if (usedFallback)
-            {
-                _logger.LogInformation("Repeat prevention relaxed — every picture was still inside the recent window, falling back to the oldest one. collection: {Name}",
-                    collection.Name);
-            }
-
-            var framing = await _framingOverrides.ResolveFramingAsync(
-                collection,
-                nextImagePath,
-                isCached ? null : ImageIdentity.FromFilePath(nextImagePath));
-            var success = await _wallpaperService.ApplyWallpaperAsync(nextImagePath, target, framing, fastApply);
-
-            if (success && isCached)
-            {
-                await _cacheManager.DeleteCachedImageAsync(collection, nextImagePath);
-            }
-            else if (!success)
-            {
-                _logger.LogWarning("Wallpaper apply failed — collection: {Name}, target: {Target}", collection.Name, target);
-            }
-
-            if (success)
-            {
-                // Identity comes from the path alone, so it still works after the cached file was deleted above.
-                await _recentHistory.RecordAppliedAsync(collection.Id, nextImagePath);
-            }
-        }
-        else
-        {
-            _logger.LogWarning("No image found for rotation — collection: {Name}, target: {Target}", collection.Name, target);
-        }
+        return SelectLocalCandidate(pooledFiles, repeatDecision);
     }
 
     /// <summary>

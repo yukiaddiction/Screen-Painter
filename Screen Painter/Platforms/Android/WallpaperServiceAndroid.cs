@@ -187,33 +187,44 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
 
         try
         {
+            if (!wallpaperManager.IsWallpaperSupported || !wallpaperManager.IsSetWallpaperAllowed)
+            {
+                _logger.LogWarning(
+                    "Wallpaper apply blocked by device policy (supported={Supported}, allowed={Allowed}) for {Target}",
+                    wallpaperManager.IsWallpaperSupported,
+                    wallpaperManager.IsSetWallpaperAllowed,
+                    targetScreen);
+                return false;
+            }
+
             switch (targetScreen)
             {
                 case TargetScreen.Home:
-                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System);
-                    return true;
+                    return TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
                 case TargetScreen.Lock:
-                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.Lock);
-                    return true;
+                    return TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.Lock);
                 case TargetScreen.Both:
                     try
                     {
-                        wallpaperManager.SetBitmap(bitmap, null, true,
+                        int id = wallpaperManager.SetBitmap(bitmap, null, true,
                             WallpaperManagerFlags.System | WallpaperManagerFlags.Lock);
-                        return true;
+                        if (id > 0)
+                            return true;
+
+                        _logger.LogWarning(
+                            "Combined System|Lock SetBitmap returned {WallpaperId}; trying each screen separately", id);
                     }
                     catch (Exception ex)
                     {
                         _logger.LogWarning(
                             ex, "Combined System|Lock SetBitmap failed; trying each screen separately");
-
-                        bool system = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
-                        bool lockScreen = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.Lock);
-                        return system && lockScreen;
                     }
+
+                    bool system = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
+                    bool lockScreen = TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.Lock);
+                    return system && lockScreen;
                 default:
-                    wallpaperManager.SetBitmap(bitmap, null, true, WallpaperManagerFlags.System);
-                    return true;
+                    return TrySetFlagged(wallpaperManager, bitmap, WallpaperManagerFlags.System);
             }
         }
         catch (Exception ex)
@@ -228,7 +239,15 @@ public class WallpaperServiceAndroid : Services.Wallpaper.IWallpaperService
     {
         try
         {
-            wallpaperManager.SetBitmap(bitmap, null, true, flags);
+#pragma warning disable CA1416
+            int id = wallpaperManager.SetBitmap(bitmap, null, true, flags);
+#pragma warning restore CA1416
+            if (id <= 0)
+            {
+                _logger.LogWarning("SetBitmap({Flags}) returned {WallpaperId} (apply rejected by device)", flags, id);
+                return false;
+            }
+
             return true;
         }
         catch (Exception ex)

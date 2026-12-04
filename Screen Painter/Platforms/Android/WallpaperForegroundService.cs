@@ -1,9 +1,7 @@
 #if ANDROID
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using Screen_Painter.Services;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -12,23 +10,21 @@ using Android.App.Usage;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
-using Android.Provider;
 using Android.Runtime;
 using AndroidX.Core.App;
 using Microsoft.Extensions.Logging;
 using Screen_Painter.Models;
-using Screen_Painter.Services.Cache;
-using Screen_Painter.Services.Logging;
+using Screen_Painter.Services;
 using Screen_Painter.Services.Scheduling;
-using Screen_Painter.Services.Storage;
-using Screen_Painter.Services.Wallpaper;
 
 namespace Screen_Painter.Platforms.Android;
 
 /// <summary>
-/// Long-lived host for every rotation trigger (timer polling, screen off/on, Home key, OnVisible), so
-/// wallpaper work runs outside receivers' ~10s limit. All triggers claim rotations through the shared,
-/// persisted <see cref="Gate"/>, which lets a restarted service resume each collection's cadence.
+/// Long-lived host for every rotation trigger (timer polling + Doze-proof timer alarms, screen
+/// off/on/unlock, Home key, and OnVisible), so wallpaper work runs outside receivers' ~10s limit.
+/// All triggers use UTC timestamps in <see cref="Gate"/> keyed per surface (Home/Lock), enforce
+/// <see cref="SchedulePolicy.IsWithinSchedule(WallpaperCollection, DateTime)"/>, and resolve
+/// non-overlapping Lock/Home assignments through <see cref="TargetResolutionPolicy"/>.
 /// </summary>
 [Service(Name = "com.yukiaddiction.screenpainter.WallpaperForegroundService", ForegroundServiceType = ForegroundService.TypeSpecialUse)]
 public class WallpaperForegroundService : Service
@@ -36,22 +32,38 @@ public class WallpaperForegroundService : Service
     private const int NotificationId = 1001;
     private const string ChannelId = "screen_painter_service_channel";
     private const double MinimumRotationCooldownSeconds = 2.0;
+    private static readonly TimeSpan LauncherCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan InitialUsageLookback = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan MaxIncrementalUsageLookback = TimeSpan.FromSeconds(60);
+    private const long UsageQueryOverlapMs = 500;
+
     private ScreenAwakeReceiver? _awakeReceiver;
     private HomeKeyReceiver? _homeKeyReceiver;
     private CancellationTokenSource? _timerCts;
     private readonly object _timerCtsLock = new();
+    private CancellationTokenSource _loopWakeCts = new();
+    private readonly object _loopWakeLock = new();
+
     private int _evaluationInProgress;
     private int _evaluationSkipCount;
     private DateTime _lastEvaluationSkipLog = DateTime.MinValue;
     private DateTime _lastNoActiveCollectionsLog = DateTime.MinValue;
     private DateTime _lastIntervalWaitingLog = DateTime.MinValue;
-    private volatile bool _onHomeScreen;
-    private volatile bool _screenOn = true;
-    private HashSet<string>? _launcherPackages;
     private int _onVisibleCheckInProgress;
 
-    private readonly Channel<bool> _screenEvents = Channel.CreateBounded<bool>(
-        new BoundedChannelOptions(1)
+    private readonly object _launcherCacheLock = new();
+    private HashSet<string>? _launcherPackages;
+    private DateTime _launcherPackagesFetchedUtc = DateTime.MinValue;
+
+    private readonly object _usageLock = new();
+    private long _lastUsageEventTimestampMs;
+    private string? _currentForegroundPackage;
+
+    private readonly VisibilityTriggerTracker _visibilityTracker = new();
+    private readonly ScreenAwakeCycleTracker _screenAwakeTracker = new();
+
+    private readonly Channel<ScreenEventKind> _screenEvents = Channel.CreateBounded<ScreenEventKind>(
+        new BoundedChannelOptions(8)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -60,10 +72,15 @@ public class WallpaperForegroundService : Service
 
     private readonly object _screenEventPumpLock = new();
     private Task? _screenEventPump;
+    private readonly object _screenWakeLockLock = new();
+    private PowerManager.WakeLock? _screenEventWakeLock;
+
     private volatile bool _lastKnownActive = true;
-    private static WallpaperForegroundService? _instance;
-    public static readonly Screen_Painter.Services.Scheduling.RotationGate Gate =
-        new(new PreferencesRotationStore());
+    private static volatile WallpaperForegroundService? _instance;
+
+    public static bool IsRunning => _instance != null;
+
+    public static readonly RotationGate Gate = new(new PreferencesRotationStore());
 
     public override IBinder? OnBind(Intent? intent) => null;
 
@@ -71,6 +88,10 @@ public class WallpaperForegroundService : Service
     {
         base.OnCreate();
         _instance = this;
+        _visibilityTracker.Initialize(
+            screenOn: IsDisplayInteractive(),
+            keyguardLocked: IsKeyguardLocked(),
+            isLauncherForeground: null);
         CreateNotificationChannel();
         RegisterAwakeReceiver();
         RegisterHomeKeyReceiver();
@@ -110,7 +131,8 @@ public class WallpaperForegroundService : Service
 
         if (_timerCts != null && !_timerCts.IsCancellationRequested)
         {
-            AndroidLog.For<WallpaperForegroundService>().LogDebug("Foreground service already running — skipping reinit");
+            AndroidLog.For<WallpaperForegroundService>().LogDebug("Foreground service already running — nudging loop and watchdog");
+            SignalLoopWakeup();
             AlarmReceiver.Schedule(this);
             return StartCommandResult.Sticky;
         }
@@ -150,8 +172,6 @@ public class WallpaperForegroundService : Service
         {
             AndroidLog.For<WallpaperForegroundService>().LogWarning("Foreground service timeout reached (startId: {StartId}) — stopping and scheduling restart", startId);
             AlarmReceiver.Schedule(this);
-            // StopSelf alone leaves the loop running, so the watchdog restart would start a second
-            // one. Cancel only: the loop still holds the token, so it must not be disposed here.
             lock (_timerCtsLock)
             {
                 _timerCts?.Cancel();
@@ -181,7 +201,8 @@ public class WallpaperForegroundService : Service
 
     /// <summary>
     /// The polling loop: each cycle reads one collection snapshot that drives planning, timer and
-    /// OnVisible checks. Stops the service when nothing is enabled, leaving re-checks to the watchdog.
+    /// OnVisible checks, and arms the Doze-proof timer wakeup alarm. Stops the service when nothing
+    /// is enabled, leaving re-checks to the watchdog or launcher.
     /// </summary>
     private async Task RunBackgroundTimerLoopAsync(CancellationToken token)
     {
@@ -193,7 +214,6 @@ public class WallpaperForegroundService : Service
             var collections = await GetCollectionsSnapshotAsync();
             if (collections == null)
             {
-                // Retry rather than stop: stopping on a failed read would leave nothing the watchdog can restart.
                 if (!await WaitForNextCycleAsync(GetCycleCadence().TimerSeconds, token))
                     break;
 
@@ -204,11 +224,10 @@ public class WallpaperForegroundService : Service
             if (!plan.HasEnabled)
             {
                 AndroidLog.For<WallpaperForegroundService>().LogInformation("No enabled collections — stopping foreground service; watchdog will restart when enabled");
+                AlarmReceiver.CancelTimerWakeup(this);
                 StopSelf();
                 return;
             }
-
-            int delaySeconds = GetCycleDelaySeconds(plan);
 
             try
             {
@@ -219,9 +238,10 @@ public class WallpaperForegroundService : Service
                 AndroidLog.For<WallpaperForegroundService>().LogError(ex, "Timer loop error");
             }
 
-            // The UsageStats scan only means something with the screen on and unlocked; _screenOn
-            // tracks exactly that (receiver reports ScreenOff and UserPresent).
-            if (plan.HasOnVisible && _screenOn)
+            // Home OnVisible UsageEvents polling only matters while the screen is on and unlocked.
+            bool screenOn = _visibilityTracker.IsScreenOn;
+            bool keyguardLocked = IsKeyguardLocked();
+            if (plan.HasHomeOnVisible && screenOn && !keyguardLocked)
             {
                 try
                 {
@@ -233,6 +253,7 @@ public class WallpaperForegroundService : Service
                 }
             }
 
+            int delaySeconds = GetCycleDelaySeconds(plan, screenOn, keyguardLocked);
             if (!await WaitForNextCycleAsync(delaySeconds, token))
                 break;
 
@@ -240,7 +261,7 @@ public class WallpaperForegroundService : Service
             elapsedSeconds += delaySeconds;
             if (tickCount % 60 == 0)
             {
-                AndroidLog.For<WallpaperForegroundService>().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} total rotations",
+                AndroidLog.For<WallpaperForegroundService>().LogInformation("Polling heartbeat — {Minutes} minutes elapsed, {Rotations} tracked surfaces",
                     elapsedSeconds / 60,
                     Gate.Count);
             }
@@ -267,18 +288,22 @@ public class WallpaperForegroundService : Service
     private PollingPlan PlanPolling(List<WallpaperCollection> collections)
     {
         var hasEnabled = collections.Any(c => c.IsEnabled);
+        var validIds = collections.Select(c => c.Id).ToList();
 
-        // Keeps the gate from accumulating entries for deleted collections.
-        Gate.PruneToValidIds(collections.Select(c => c.Id));
+        Gate.PruneToValidIds(validIds);
+        _screenAwakeTracker.Prune(validIds);
 
         _lastKnownActive = hasEnabled;
         return new PollingPlan(
             HasEnabled: hasEnabled,
             HasTimer: collections.Any(c => c.IsEnabled && c.IsTimerEnabled),
-            HasOnVisible: collections.Any(c => c.IsEnabled && c.OnVisibleMode != OnVisibleMode.None));
+            HasHomeOnVisible: collections.Any(c =>
+                c.IsEnabled &&
+                c.OnVisibleMode != OnVisibleMode.None &&
+                (c.Target == TargetScreen.Home || c.Target == TargetScreen.Both)));
     }
 
-    private sealed record PollingPlan(bool HasEnabled, bool HasTimer, bool HasOnVisible);
+    private sealed record PollingPlan(bool HasEnabled, bool HasTimer, bool HasHomeOnVisible);
 
     private static readonly ForegroundServiceSettings FallbackForegroundServiceSettings = new();
 
@@ -294,38 +319,65 @@ public class WallpaperForegroundService : Service
             settings.IdlePollingIntervalSeconds > 0 ? settings.IdlePollingIntervalSeconds : fallback.IdlePollingIntervalSeconds);
     }
 
-    /// <summary>With both triggers active the shorter cadence wins; both checks share one snapshot, so that's cheap.</summary>
-    private static int GetCycleDelaySeconds(PollingPlan plan)
+    /// <summary>
+    /// Fast OnVisible polling runs only while the screen is on and unlocked; while sleeping or locked,
+    /// the loop backs off to idle because AlarmManager handles Doze-proof timer wakeups.
+    /// </summary>
+    private static int GetCycleDelaySeconds(PollingPlan plan, bool screenOn, bool keyguardLocked)
     {
         var cadence = GetCycleCadence();
 
-        if (plan.HasTimer && plan.HasOnVisible)
-            return Math.Min(cadence.TimerSeconds, cadence.OnVisibleSeconds);
-        if (plan.HasTimer)
+        if (plan.HasHomeOnVisible && screenOn && !keyguardLocked)
+        {
+            return plan.HasTimer
+                ? Math.Min(cadence.TimerSeconds, cadence.OnVisibleSeconds)
+                : cadence.OnVisibleSeconds;
+        }
+
+        if (plan.HasTimer && screenOn)
             return cadence.TimerSeconds;
-        if (plan.HasOnVisible)
-            return cadence.OnVisibleSeconds;
 
         return cadence.IdleSeconds;
     }
 
-    /// <summary>Returns false when the loop was cancelled.</summary>
-    private static async Task<bool> WaitForNextCycleAsync(int delaySeconds, CancellationToken token)
+    private void SignalLoopWakeup()
     {
+        CancellationTokenSource old;
+        lock (_loopWakeLock)
+        {
+            old = _loopWakeCts;
+            _loopWakeCts = new CancellationTokenSource();
+        }
+
+        try { old.Cancel(); } catch { }
+        try { old.Dispose(); } catch { }
+    }
+
+    /// <summary>Returns false only when the service loop token itself was cancelled.</summary>
+    private async Task<bool> WaitForNextCycleAsync(int delaySeconds, CancellationToken loopToken)
+    {
+        CancellationToken wakeToken;
+        lock (_loopWakeLock)
+        {
+            wakeToken = _loopWakeCts.Token;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(loopToken, wakeToken);
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, delaySeconds)), token);
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, delaySeconds)), linked.Token);
             return true;
         }
-        catch (TaskCanceledException)
+        catch (System.OperationCanceledException)
         {
-            return false;
+            return !loopToken.IsCancellationRequested;
         }
     }
 
     /// <summary>
-    /// Rotates due timer collections. While the keyguard is up, Home/Both targets are deferred (only
-    /// counted) and picked up on unlock by <see cref="ApplyDeferredTimerRotationsAsync"/>.
+    /// Rotates due timer collections within their schedule windows using UTC timestamps.
+    /// Lock surfaces rotate immediately even while locked; Home surfaces defer until unlock.
+    /// Always re-arms the Doze-proof timer wakeup alarm for the next due instant.
     /// </summary>
     private async Task EvaluateTimerRotationsAsync(List<WallpaperCollection> collections)
     {
@@ -344,6 +396,7 @@ public class WallpaperForegroundService : Service
         }
 
         var log = AndroidLog.For<WallpaperForegroundService>();
+        PowerManager.WakeLock? applyWakeLock = null;
         try
         {
             var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
@@ -353,67 +406,181 @@ public class WallpaperForegroundService : Service
                 return;
             }
 
-            bool isKeyguardLocked = IsKeyguardLocked();
+            var nowUtc = DateTime.UtcNow;
+            var localNow = DateTime.Now;
 
-            var activeTimerCollections = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
-
-            if (!activeTimerCollections.Any())
+            var enabledTimers = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
+            if (!enabledTimers.Any())
             {
+                AlarmReceiver.CancelTimerWakeup(this);
                 var now = DateTime.UtcNow;
                 if ((now - _lastNoActiveCollectionsLog).TotalMinutes >= 5)
                 {
-                    log.LogWarning("Timer eval — no active timer collections (total collections: {Total}, enabled: {Enabled}, timer: {Timer})",
-                        collections.Count, collections.Count(c => c.IsEnabled), collections.Count(c => c.IsTimerEnabled));
+                    log.LogDebug("Timer eval — no enabled timer collections (total: {Total}, enabled: {Enabled})",
+                        collections.Count, collections.Count(c => c.IsEnabled));
                     _lastNoActiveCollectionsLog = now;
                 }
                 return;
             }
 
-            int deferred = 0;
-            if (isKeyguardLocked)
+            if (!IsUserUnlocked())
             {
-                foreach (var collection in activeTimerCollections.Where(c =>
-                             Gate.ShouldRotateTimerCollection(c, DateTime.UtcNow) &&
-                             (c.Target == TargetScreen.Both || c.Target == TargetScreen.Home)))
+                log.LogDebug("Timer eval deferred — device still in Direct Boot (user not unlocked)");
+                ScheduleNextTimerAlarm(enabledTimers, nowUtc, localNow);
+                return;
+            }
+
+            var scheduledTimers = enabledTimers
+                .Where(c => SchedulePolicy.IsWithinSchedule(c, localNow))
+                .ToList();
+
+            var assignments = TargetResolutionPolicy.Resolve(scheduledTimers, TargetScreen.Both);
+            bool isKeyguardLocked = IsKeyguardLocked();
+
+            var dueApplies = new List<(WallpaperCollection Collection, TargetScreen Target)>(assignments.Count);
+            int deferred = 0;
+
+            foreach (var assignment in assignments)
+            {
+                var c = assignment.Collection;
+                switch (assignment.EffectiveTarget)
                 {
-                    log.LogDebug("Rotation deferred (keyguard locked) — collection: {Name}, target: {Target}",
-                        collection.Name, collection.Target);
-                    deferred++;
+                    case TargetScreen.Lock:
+                        if (Gate.ShouldRotateTimerSurface(c, TargetScreen.Lock, nowUtc))
+                            dueApplies.Add((c, TargetScreen.Lock));
+                        break;
+
+                    case TargetScreen.Home:
+                        if (Gate.ShouldRotateTimerSurface(c, TargetScreen.Home, nowUtc))
+                        {
+                            if (isKeyguardLocked)
+                            {
+                                log.LogDebug("Timer Home rotation deferred (keyguard locked) — collection: {Name}", c.Name);
+                                deferred++;
+                            }
+                            else
+                            {
+                                dueApplies.Add((c, TargetScreen.Home));
+                            }
+                        }
+                        break;
+
+                    case TargetScreen.Both:
+                        bool lockDue = Gate.ShouldRotateTimerSurface(c, TargetScreen.Lock, nowUtc);
+                        bool homeDue = Gate.ShouldRotateTimerSurface(c, TargetScreen.Home, nowUtc);
+
+                        if (lockDue && homeDue && !isKeyguardLocked)
+                        {
+                            dueApplies.Add((c, TargetScreen.Both));
+                        }
+                        else
+                        {
+                            if (lockDue)
+                                dueApplies.Add((c, TargetScreen.Lock));
+
+                            if (homeDue)
+                            {
+                                if (isKeyguardLocked)
+                                {
+                                    log.LogDebug("Timer Home half deferred (keyguard locked; Lock half runs now) — collection: {Name}", c.Name);
+                                    deferred++;
+                                }
+                                else
+                                {
+                                    dueApplies.Add((c, TargetScreen.Home));
+                                }
+                            }
+                        }
+                        break;
                 }
             }
 
-            // The gate claim is atomic, so a concurrent screen-wake trigger for the same collection skips.
-            var (rotated, cooldownSkip) = await RotateMatchingAsync(
-                activeTimerCollections,
-                rotationService,
-                log,
-                collection => Gate.ShouldRotateTimerCollection(collection, DateTime.UtcNow) &&
-                              (!isKeyguardLocked ||
-                               (collection.Target != TargetScreen.Both && collection.Target != TargetScreen.Home)),
-                MinimumRotationCooldownSeconds,
-                () => DateTime.UtcNow,
-                collection => log.LogInformation("Timer trigger: applying wallpaper — collection: {Name}, target: {Target}",
-                    collection.Name, collection.Target));
+            int rotated = 0;
+            int cooldownSkip = 0;
+
+            if (dueApplies.Count > 0)
+            {
+                applyWakeLock = AcquireOneShotWakeLock("TimerApply", log);
+
+                foreach (var (collection, target) in dueApplies)
+                {
+                    if (!TryClaimTarget(collection.Id, target, MinimumRotationCooldownSeconds, DateTime.UtcNow))
+                    {
+                        cooldownSkip++;
+                        continue;
+                    }
+
+                    log.LogInformation("Timer trigger: applying wallpaper — collection: {Name}, target: {Target}",
+                        collection.Name, target);
+                    if (await RotateAndCommitAsync(rotationService, collection, target, log))
+                        rotated++;
+                }
+            }
 
             if (rotated > 0 || deferred > 0 || cooldownSkip > 0)
             {
-                log.LogInformation("Timer check result — rotated: {Rotated}, keyguard-deferred: {Deferred}, cooldown-skipped: {Cooldown}, total active: {Total}",
-                    rotated, deferred, cooldownSkip, activeTimerCollections.Count);
+                log.LogInformation("Timer check result — rotated: {Rotated}, keyguard-deferred: {Deferred}, cooldown-skipped: {Cooldown}, active scheduled: {Total}",
+                    rotated, deferred, cooldownSkip, scheduledTimers.Count);
             }
             else
             {
                 var now = DateTime.UtcNow;
                 if ((now - _lastIntervalWaitingLog).TotalMinutes >= 5)
                 {
-                    log.LogInformation("Timer eval — {Count} active timer collection(s) waiting for interval to elapse",
-                        activeTimerCollections.Count);
+                    log.LogInformation("Timer eval — {Count} enabled timer collection(s) waiting for interval or schedule window",
+                        enabledTimers.Count);
                     _lastIntervalWaitingLog = now;
                 }
             }
+
+            ScheduleNextTimerAlarm(enabledTimers, DateTime.UtcNow, DateTime.Now);
         }
         finally
         {
+            ReleaseWakeLock(applyWakeLock, log);
             Interlocked.Exchange(ref _evaluationInProgress, 0);
+        }
+    }
+
+    private void ScheduleNextTimerAlarm(List<WallpaperCollection> enabledTimers, DateTime nowUtc, DateTime localNow)
+    {
+        DateTime? earliestDueUtc = null;
+
+        foreach (var collection in enabledTimers)
+        {
+            var surfaces = collection.Target switch
+            {
+                TargetScreen.Home => new[] { TargetScreen.Home },
+                TargetScreen.Lock => new[] { TargetScreen.Lock },
+                _ => new[] { TargetScreen.Home, TargetScreen.Lock }
+            };
+
+            foreach (var surface in surfaces)
+            {
+                var lastUtc = Gate.GetLastCommittedUtc(RotationGateKeys.ForSurface(collection.Id, surface));
+                var dueUtc = SchedulePolicy.ComputeNextTimerDueUtc(collection, lastUtc, nowUtc, localNow);
+                if (!dueUtc.HasValue)
+                    continue;
+
+                // If a Home surface is already overdue solely because keyguard is locked, avoid a
+                // 1-second alarm spin; UserPresent will apply it immediately on unlock.
+                if (dueUtc.Value <= nowUtc && surface == TargetScreen.Home && IsKeyguardLocked())
+                    continue;
+
+                if (!earliestDueUtc.HasValue || dueUtc.Value < earliestDueUtc.Value)
+                    earliestDueUtc = dueUtc.Value;
+            }
+        }
+
+        if (earliestDueUtc.HasValue)
+        {
+            // Floor at 5s in the future so an immediate retry doesn't hot-loop AlarmManager.
+            var minFireUtc = nowUtc.AddSeconds(5);
+            AlarmReceiver.ScheduleTimerWakeup(this, earliestDueUtc.Value < minFireUtc ? minFireUtc : earliestDueUtc.Value);
+        }
+        else
+        {
+            AlarmReceiver.CancelTimerWakeup(this);
         }
     }
 
@@ -427,6 +594,35 @@ public class WallpaperForegroundService : Service
         catch
         {
             return false;
+        }
+    }
+
+    private bool IsDisplayInteractive()
+    {
+        try
+        {
+            var powerManager = (PowerManager?)GetSystemService(PowerService);
+            return powerManager?.IsInteractive ?? true;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private bool IsUserUnlocked()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(24))
+            return true;
+
+        try
+        {
+            var userManager = (UserManager?)GetSystemService(UserService);
+            return userManager?.IsUserUnlocked ?? true;
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -445,92 +641,160 @@ public class WallpaperForegroundService : Service
         }
     }
 
+    /// <summary>
+    /// Discovers home launcher packages using both default resolution and full HOME intent query
+    /// (requires &lt;queries&gt; for ACTION_MAIN/CATEGORY_HOME on API 30+). Refreshes periodically
+    /// and never permanently caches an empty set.
+    /// </summary>
     private HashSet<string> GetLauncherPackages()
     {
-        if (_launcherPackages != null)
-            return _launcherPackages;
-
-        var packages = new HashSet<string>();
-        try
+        lock (_launcherCacheLock)
         {
-            var intent = new Intent(Intent.ActionMain);
-            intent.AddCategory(Intent.CategoryHome);
-            var resolveInfoList = PackageManager.QueryIntentActivities(intent, PackageInfoFlags.MatchDefaultOnly);
-            foreach (var ri in resolveInfoList!)
+            if (_launcherPackages != null &&
+                _launcherPackages.Count > 0 &&
+                DateTime.UtcNow - _launcherPackagesFetchedUtc < LauncherCacheTtl)
             {
-                if (!string.IsNullOrEmpty(ri.ActivityInfo?.PackageName))
-                    packages.Add(ri.ActivityInfo.PackageName);
+                return _launcherPackages;
             }
         }
-        catch { }
-        _launcherPackages = packages;
-        return packages;
-    }
 
-    /// <summary>
-    /// Latest package brought to front within <paramref name="window"/>, read from UsageEvents: QueryUsageStats
-    /// returns whole-day buckets regardless of range, which made Hide fire on every Home press.
-    /// Launchers are included by default so callers can tell "went home" from "app in front".
-    /// </summary>
-    private string? GetLastForegroundPackage(TimeSpan window, bool excludeLaunchers)
-    {
-        var usageStatsManager = (UsageStatsManager?)GetSystemService(UsageStatsService);
-        if (usageStatsManager == null)
-            return null;
-
-        var launcherPackages = GetLauncherPackages();
-        var endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var beginTime = endTime - (long)window.TotalMilliseconds;
-
-        string? latest = null;
-        long latestStamp = long.MinValue;
-
+        var packages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var events = usageStatsManager.QueryEvents(beginTime, endTime);
-            if (events == null)
-                return null;
-
-            var evt = new UsageEvents.Event();
-            while (events.HasNextEvent)
+            var pm = PackageManager;
+            if (pm != null)
             {
-                events.GetNextEvent(evt);
+                var intent = new Intent(Intent.ActionMain);
+                intent.AddCategory(Intent.CategoryHome);
 
-                var package = evt.PackageName;
-                if (string.IsNullOrEmpty(package))
-                    continue;
-
-                if (excludeLaunchers && launcherPackages.Contains(package))
-                    continue;
-
-                bool cameToFront;
-#pragma warning disable CA1416, CA1422 // the deprecated constant is still the only signal every API level reports
-                cameToFront = evt.EventType == UsageEventType.ActivityResumed ||
-                              evt.EventType == UsageEventType.MoveToForeground;
-#pragma warning restore CA1416, CA1422
-
-                if (!cameToFront)
-                    continue;
-
-                // Events are time-ordered, but not guaranteed across resume/move pairs.
-                if (evt.TimeStamp >= latestStamp)
+                var defaultInfo = pm.ResolveActivity(intent, PackageInfoFlags.MatchDefaultOnly);
+                if (!string.IsNullOrEmpty(defaultInfo?.ActivityInfo?.PackageName) &&
+                    !string.Equals(defaultInfo.ActivityInfo.PackageName, "android", StringComparison.OrdinalIgnoreCase))
                 {
-                    latestStamp = evt.TimeStamp;
-                    latest = package;
+                    packages.Add(defaultInfo.ActivityInfo.PackageName);
+                }
+
+                var resolveInfoList = pm.QueryIntentActivities(intent, PackageInfoFlags.MatchDefaultOnly);
+                if (resolveInfoList != null)
+                {
+                    foreach (var ri in resolveInfoList)
+                    {
+                        if (!string.IsNullOrEmpty(ri.ActivityInfo?.PackageName))
+                            packages.Add(ri.ActivityInfo.PackageName);
+                    }
+                }
+
+                if (packages.Count == 0)
+                {
+                    var allInfoList = pm.QueryIntentActivities(intent, PackageInfoFlags.MatchAll);
+                    if (allInfoList != null)
+                    {
+                        foreach (var ri in allInfoList)
+                        {
+                            if (!string.IsNullOrEmpty(ri.ActivityInfo?.PackageName))
+                                packages.Add(ri.ActivityInfo.PackageName);
+                        }
+                    }
                 }
             }
         }
         catch (Exception ex)
         {
-            AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "UsageEvents scan failed");
+            AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "Failed to query launcher packages");
         }
 
-        return latest;
+        if (packages.Count > 0)
+        {
+            lock (_launcherCacheLock)
+            {
+                _launcherPackages = packages;
+                _launcherPackagesFetchedUtc = DateTime.UtcNow;
+            }
+        }
+
+        return packages;
     }
 
     /// <summary>
-    /// Polled OnVisible detection: Reveal fires on an app-to-launcher transition, Hide on launcher-to-app,
-    /// tracked through <c>_onHomeScreen</c> so each transition fires once.
+    /// Incrementally advances the UsageEvents cursor and returns the latest non-transient foreground
+    /// package. Keeps the last known package across idle ticks so staying &gt;10 minutes in one app
+    /// or on the launcher never loses foreground state.
+    /// </summary>
+    private string? SampleForegroundPackage(ILogger log)
+    {
+        var usageStatsManager = (UsageStatsManager?)GetSystemService(UsageStatsService);
+        if (usageStatsManager == null)
+            return null;
+
+        long endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long beginTime;
+        lock (_usageLock)
+        {
+            if (_lastUsageEventTimestampMs <= 0 || endTime - _lastUsageEventTimestampMs > (long)InitialUsageLookback.TotalMilliseconds)
+                beginTime = endTime - (long)InitialUsageLookback.TotalMilliseconds;
+            else
+                beginTime = Math.Max(endTime - (long)MaxIncrementalUsageLookback.TotalMilliseconds, _lastUsageEventTimestampMs - UsageQueryOverlapMs);
+        }
+
+        string? latestPkg = null;
+        long latestPkgStamp = long.MinValue;
+        long maxEventStamp = beginTime;
+
+        try
+        {
+            var events = usageStatsManager.QueryEvents(beginTime, endTime);
+            if (events != null)
+            {
+                var evt = new UsageEvents.Event();
+                while (events.HasNextEvent)
+                {
+                    events.GetNextEvent(evt);
+
+                    if (evt.TimeStamp > maxEventStamp)
+                        maxEventStamp = evt.TimeStamp;
+
+                    var package = evt.PackageName;
+                    if (VisibilityTriggerTracker.IsTransientPackage(package))
+                        continue;
+
+#pragma warning disable CA1416, CA1422
+                    bool cameToFront = evt.EventType == UsageEventType.ActivityResumed ||
+                                       evt.EventType == UsageEventType.MoveToForeground;
+#pragma warning restore CA1416, CA1422
+
+                    if (!cameToFront)
+                        continue;
+
+                    if (evt.TimeStamp >= latestPkgStamp)
+                    {
+                        latestPkgStamp = evt.TimeStamp;
+                        latestPkg = package;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "UsageEvents incremental scan failed");
+        }
+
+        lock (_usageLock)
+        {
+            if (maxEventStamp > _lastUsageEventTimestampMs)
+                _lastUsageEventTimestampMs = maxEventStamp;
+            else if (_lastUsageEventTimestampMs == 0)
+                _lastUsageEventTimestampMs = endTime;
+
+            if (!string.IsNullOrEmpty(latestPkg))
+                _currentForegroundPackage = latestPkg;
+
+            return _currentForegroundPackage;
+        }
+    }
+
+    /// <summary>
+    /// Polled Home OnVisible detection: Reveal fires on an app-to-launcher transition, Hide on
+    /// launcher-to-app, tracked cleanly via <see cref="VisibilityTriggerTracker"/>.
     /// </summary>
     private async Task EvaluateOnVisibleHomeTriggerAsync(List<WallpaperCollection> collections)
     {
@@ -543,60 +807,33 @@ public class WallpaperForegroundService : Service
             if (IsKeyguardLocked())
                 return;
 
-            bool hasReveal = collections.Any(c => c.IsEnabled && c.OnVisibleMode == OnVisibleMode.Reveal);
-            bool hasHide = collections.Any(c => c.IsEnabled && c.OnVisibleMode == OnVisibleMode.Hide);
-
-            if (!hasReveal && !hasHide)
-                return;
-
             if (!HasUsageStatsPermission())
             {
-                log.LogWarning("OnVisible: PACKAGE_USAGE_STATS not granted — grant Usage Access in Settings");
+                log.LogDebug("OnVisible poll skipped — PACKAGE_USAGE_STATS not granted");
                 return;
             }
 
             var launcherPackages = GetLauncherPackages();
-            if (!launcherPackages.Any()) return;
-
-            var lastForegroundPackage = GetLastForegroundPackage(TimeSpan.FromMinutes(10), excludeLaunchers: false);
-
-            if (string.IsNullOrEmpty(lastForegroundPackage))
+            if (launcherPackages.Count == 0)
             {
-                log.LogInformation("OnVisible detect: could not determine foreground app");
+                log.LogWarning("OnVisible poll skipped — no launcher packages resolved");
                 return;
             }
 
-            log.LogInformation("OnVisible detect: last package={Package}, launcherPackages={Launchers}",
-                lastForegroundPackage, string.Join(",", launcherPackages));
+            var foregroundPkg = SampleForegroundPackage(log);
+            if (string.IsNullOrEmpty(foregroundPkg))
+                return;
 
-            bool isLauncher = launcherPackages.Contains(lastForegroundPackage);
+            var transition = _visibilityTracker.OnForegroundPackage(foregroundPkg, launcherPackages);
+            if (transition.HomeAction == OnVisibleMode.None)
+                return;
 
-            if (isLauncher && !_onHomeScreen)
-            {
-                _onHomeScreen = true;
-                if (hasReveal)
-                {
-                    log.LogInformation("OnVisible Reveal: home detected — pkg={Package}", lastForegroundPackage);
-                    var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
-                    if (rotationService != null)
-                        await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal);
-                }
-            }
-            else if (!isLauncher && _onHomeScreen)
-            {
-                _onHomeScreen = false;
-                if (hasHide)
-                {
-                    log.LogInformation("OnVisible Hide: app launched — pkg={Package}", lastForegroundPackage);
-                    var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
-                    if (rotationService != null)
-                        await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Hide);
-                }
-            }
-            else
-            {
-                _onHomeScreen = isLauncher;
-            }
+            var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
+            if (rotationService == null)
+                return;
+
+            log.LogInformation("OnVisible Home ({Mode}): foreground={Package}", transition.HomeAction, foregroundPkg);
+            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, transition.HomeAction, TargetScreen.Home);
         }
         finally
         {
@@ -604,11 +841,57 @@ public class WallpaperForegroundService : Service
         }
     }
 
+    private static bool TryClaimTarget(string collectionId, TargetScreen target, double cooldownSeconds, DateTime nowUtc)
+    {
+        if (target == TargetScreen.Both)
+        {
+            var homeKey = RotationGateKeys.ForSurface(collectionId, TargetScreen.Home);
+            var lockKey = RotationGateKeys.ForSurface(collectionId, TargetScreen.Lock);
+
+            if (!Gate.TryBeginRotation(homeKey, cooldownSeconds, nowUtc))
+                return false;
+
+            if (!Gate.TryBeginRotation(lockKey, cooldownSeconds, nowUtc))
+            {
+                Gate.ReleaseClaim(homeKey);
+                return false;
+            }
+
+            return true;
+        }
+
+        return Gate.TryBeginRotation(RotationGateKeys.ForSurface(collectionId, target), cooldownSeconds, nowUtc);
+    }
+
+    private static void CommitTarget(string collectionId, TargetScreen target, DateTime nowUtc)
+    {
+        if (target == TargetScreen.Both)
+        {
+            Gate.CommitRotation(RotationGateKeys.ForSurface(collectionId, TargetScreen.Home), nowUtc);
+            Gate.CommitRotation(RotationGateKeys.ForSurface(collectionId, TargetScreen.Lock), nowUtc);
+            return;
+        }
+
+        Gate.CommitRotation(RotationGateKeys.ForSurface(collectionId, target), nowUtc);
+    }
+
+    private static void ReleaseTarget(string collectionId, TargetScreen target)
+    {
+        if (target == TargetScreen.Both)
+        {
+            Gate.ReleaseClaim(RotationGateKeys.ForSurface(collectionId, TargetScreen.Home));
+            Gate.ReleaseClaim(RotationGateKeys.ForSurface(collectionId, TargetScreen.Lock));
+            return;
+        }
+
+        Gate.ReleaseClaim(RotationGateKeys.ForSurface(collectionId, target));
+    }
+
     /// <summary>
-    /// Commits the claim only if the rotation didn't throw; otherwise releases it, so a failed rotation
-    /// doesn't freeze the collection for a whole cooldown with nothing new on screen.
+    /// Commits the claim only when a wallpaper was actually applied; otherwise releases the claim
+    /// (restoring any prior committed timestamp) so retries are not blocked by a failed apply.
     /// </summary>
-    private static async Task RotateAndCommitAsync(
+    private static async Task<bool> RotateAndCommitAsync(
         IWallpaperRotationService rotationService,
         WallpaperCollection collection,
         TargetScreen target,
@@ -616,58 +899,33 @@ public class WallpaperForegroundService : Service
     {
         try
         {
-            await rotationService.RotateCollectionWallpaperAsync(collection, target, fastApply: true);
-            Gate.CommitRotation(collection.Id, DateTime.UtcNow);
+            bool applied = await rotationService.RotateCollectionWallpaperAsync(collection, target, fastApply: true);
+            if (applied)
+            {
+                CommitTarget(collection.Id, target, DateTime.UtcNow);
+                return true;
+            }
+
+            ReleaseTarget(collection.Id, target);
+            log.LogWarning("Rotation produced no applied wallpaper for {Name} ({Target}) — claim released", collection.Name, target);
+            return false;
         }
         catch (Exception ex)
         {
-            Gate.ReleaseClaim(collection.Id);
-            log.LogWarning(ex, "Rotation failed for collection {Name} — claim released", collection.Name);
+            ReleaseTarget(collection.Id, target);
+            log.LogWarning(ex, "Rotation threw for collection {Name} ({Target}) — claim released", collection.Name, target);
+            return false;
         }
-    }
-
-    /// <summary>
-    /// Shared claim-and-rotate loop. Cooldown, clock (the timer uses UTC, other triggers local time)
-    /// and log lines are trigger-specific, so callers pass them in.
-    /// </summary>
-    private static async Task<(int Rotated, int ClaimSkipped)> RotateMatchingAsync(
-        IEnumerable<WallpaperCollection> collections,
-        IWallpaperRotationService rotationService,
-        ILogger log,
-        Func<WallpaperCollection, bool> filter,
-        double cooldownSeconds,
-        Func<DateTime> now,
-        Action<WallpaperCollection> onRotating,
-        Action<WallpaperCollection>? onClaimSkipped = null)
-    {
-        int rotated = 0;
-        int claimSkipped = 0;
-
-        foreach (var collection in collections.Where(filter))
-        {
-            if (!Gate.TryBeginRotation(collection.Id, cooldownSeconds, now()))
-            {
-                claimSkipped++;
-                onClaimSkipped?.Invoke(collection);
-                continue;
-            }
-
-            onRotating(collection);
-            await RotateAndCommitAsync(rotationService, collection, collection.Target, log);
-            rotated++;
-        }
-
-        return (rotated, claimSkipped);
     }
 
     /// <summary>Returns false when no live service instance exists, so the receiver can log the drop.</summary>
-    public static bool NotifyScreenEvent(bool isScreenOff)
+    public static bool NotifyScreenEvent(ScreenEventKind kind)
     {
         var instance = _instance;
         if (instance == null)
             return false;
 
-        instance.HandleScreenEvent(isScreenOff);
+        instance.HandleScreenEvent(kind);
         return true;
     }
 
@@ -678,20 +936,75 @@ public class WallpaperForegroundService : Service
         if (instance == null)
             return false;
 
-        instance._onHomeScreen = true;
         instance.HandleHomeKeyEvent();
         return true;
     }
 
-    private void HandleHomeKeyEvent()
+    /// <summary>
+    /// Wakes the live service from a Doze-proof timer alarm with a synchronous WakeLock acquired
+    /// before BroadcastReceiver.OnReceive returns.
+    /// </summary>
+    public static bool NotifyTimerAlarmTick()
+    {
+        var instance = _instance;
+        if (instance == null)
+            return false;
+
+        instance.HandleTimerAlarmTick();
+        return true;
+    }
+
+    /// <summary>Wakes the loop immediately so newly saved or enabled collections take effect without delay.</summary>
+    public static void NotifyConfigurationChanged()
+    {
+        var instance = _instance;
+        if (instance == null)
+            return;
+
+        instance._lastKnownActive = true;
+        instance.SignalLoopWakeup();
+    }
+
+    private void HandleTimerAlarmTick()
     {
         var log = AndroidLog.For<WallpaperForegroundService>();
-        var wakeLock = AcquireScreenEventWakeLock(log);
+        var wakeLock = AcquireOneShotWakeLock("TimerAlarm", log);
 
         _ = Task.Run(async () =>
         {
             try
             {
+                var collections = await GetCollectionsSnapshotAsync();
+                if (collections != null)
+                {
+                    PlanPolling(collections);
+                    await EvaluateTimerRotationsAsync(collections);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.LogError(ex, "Timer alarm tick processing error");
+            }
+            finally
+            {
+                ReleaseWakeLock(wakeLock, log);
+            }
+        });
+    }
+
+    private void HandleHomeKeyEvent()
+    {
+        var log = AndroidLog.For<WallpaperForegroundService>();
+        var wakeLock = AcquireOneShotWakeLock("HomeKey", log);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var transition = _visibilityTracker.OnHomeKeyPressed();
+                if (transition.HomeAction != OnVisibleMode.Reveal)
+                    return;
+
                 var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
                 var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
 
@@ -702,20 +1015,7 @@ public class WallpaperForegroundService : Service
                 }
 
                 var collections = await scheduler.GetAllCollectionsAsync();
-                await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal);
-
-                // Instant Hide only if a real app was in front recently; counting the launcher made
-                // Hide fire on every Home press.
-                if (HasUsageStatsPermission())
-                {
-                    var lastNonLauncher = GetLastForegroundPackage(TimeSpan.FromSeconds(60), excludeLaunchers: true);
-
-                    if (!string.IsNullOrEmpty(lastNonLauncher))
-                    {
-                        log.LogInformation("OnVisible Hide (instant via home key): last app={Package}", lastNonLauncher);
-                        await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Hide);
-                    }
-                }
+                await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal, TargetScreen.Home);
             }
             catch (Exception ex)
             {
@@ -732,48 +1032,61 @@ public class WallpaperForegroundService : Service
         List<WallpaperCollection> collections,
         IWallpaperRotationService rotationService,
         ILogger log,
-        OnVisibleMode mode = OnVisibleMode.Reveal)
+        OnVisibleMode mode,
+        TargetScreen surfaceScope)
     {
-        var active = collections.Where(c => c.IsEnabled && c.OnVisibleMode == mode).ToList();
-        if (!active.Any())
+        if (mode == OnVisibleMode.None)
+            return;
+
+        var localNow = DateTime.Now;
+        var eligible = collections
+            .Where(c => c.IsEnabled &&
+                        c.OnVisibleMode == mode &&
+                        SchedulePolicy.IsWithinSchedule(c, localNow))
+            .ToList();
+
+        var assignments = TargetResolutionPolicy.Resolve(eligible, surfaceScope);
+        if (assignments.Count == 0)
         {
-            log.LogDebug("OnVisible ({Mode}): no active collections", mode);
+            log.LogDebug("OnVisible ({Mode}, {Scope}): no eligible scheduled collections", mode, surfaceScope);
             return;
         }
 
-        await RotateMatchingAsync(
-            active,
-            rotationService,
-            log,
-            _ => true,
-            MinimumRotationCooldownSeconds,
-            () => DateTime.Now,
-            collection => log.LogInformation("OnVisible ({Mode}): applying wallpaper — collection: {Name}, target: {Target}", mode, collection.Name, collection.Target),
-            collection => log.LogDebug("OnVisible ({Mode}) skipped — collection: {Name}", mode, collection.Name));
+        foreach (var assignment in assignments)
+        {
+            if (!TryClaimTarget(assignment.Collection.Id, assignment.EffectiveTarget, MinimumRotationCooldownSeconds, DateTime.UtcNow))
+            {
+                log.LogDebug("OnVisible ({Mode}) skipped (cooldown) — collection: {Name}, target: {Target}",
+                    mode, assignment.Collection.Name, assignment.EffectiveTarget);
+                continue;
+            }
+
+            log.LogInformation("OnVisible ({Mode}): applying wallpaper — collection: {Name}, target: {Target}",
+                mode, assignment.Collection.Name, assignment.EffectiveTarget);
+            await RotateAndCommitAsync(rotationService, assignment.Collection, assignment.EffectiveTarget, log);
+        }
     }
 
     /// <summary>
-    /// Queues the event into a capacity-1, drop-oldest channel: if the screen flips again during a
-    /// rotation, only the newest state is processed, rather than losing the last event and believing
-    /// the opposite screen state.
+    /// Synchronously acquires a partial WakeLock before BroadcastReceiver.OnReceive returns, then
+    /// queues the event into the ordered channel so Android cannot suspend the CPU mid-handoff.
     /// </summary>
-    private void HandleScreenEvent(bool isScreenOff)
+    private void HandleScreenEvent(ScreenEventKind kind)
     {
-        _onHomeScreen = !isScreenOff;
-        _screenOn = !isScreenOff;
+        var log = AndroidLog.For<WallpaperForegroundService>();
 
         if (!_lastKnownActive)
         {
-            AndroidLog.For<WallpaperForegroundService>().LogDebug("Screen event ignored — no enabled collections");
+            log.LogDebug("Screen event {Event} ignored — no enabled collections", kind);
             return;
         }
 
-        EnsureScreenEventPump(AndroidLog.For<WallpaperForegroundService>());
-        _screenEvents.Writer.TryWrite(isScreenOff);
+        AcquireOrExtendScreenWakeLock(log);
+        EnsureScreenEventPump();
+        _screenEvents.Writer.TryWrite(kind);
     }
 
-    /// <summary>Lazily starts the channel's single reader.</summary>
-    private void EnsureScreenEventPump(ILogger log)
+    private void EnsureScreenEventPump()
     {
         lock (_screenEventPumpLock)
         {
@@ -786,20 +1099,19 @@ public class WallpaperForegroundService : Service
         var log = AndroidLog.For<WallpaperForegroundService>();
         try
         {
-            await foreach (bool isScreenOff in _screenEvents.Reader.ReadAllAsync())
+            await foreach (var kind in _screenEvents.Reader.ReadAllAsync())
             {
-                var wakeLock = AcquireScreenEventWakeLock(log);
                 try
                 {
-                    await ProcessScreenEventAsync(isScreenOff, log);
+                    await ProcessScreenEventAsync(kind, log);
                 }
                 catch (Exception ex)
                 {
-                    log.LogError(ex, "Screen event processing error");
+                    log.LogError(ex, "Screen event {Event} processing error", kind);
                 }
                 finally
                 {
-                    ReleaseWakeLock(wakeLock, log);
+                    ReleaseScreenWakeLockIfIdle(log);
                 }
             }
         }
@@ -807,23 +1119,71 @@ public class WallpaperForegroundService : Service
         {
             log.LogError(ex, "Screen event pump stopped");
         }
+        finally
+        {
+            ForceReleaseScreenWakeLock(log);
+        }
     }
 
-    private PowerManager.WakeLock? AcquireScreenEventWakeLock(ILogger log)
+    private void AcquireOrExtendScreenWakeLock(ILogger log)
+    {
+        lock (_screenWakeLockLock)
+        {
+            try
+            {
+                if (_screenEventWakeLock == null)
+                {
+                    var powerManager = (PowerManager?)GetSystemService(PowerService);
+                    _screenEventWakeLock = powerManager?.NewWakeLock(
+                        WakeLockFlags.Partial,
+                        "ScreenPainter:ScreenEventPump");
+                    _screenEventWakeLock?.SetReferenceCounted(false);
+                }
+
+                _screenEventWakeLock?.Acquire(AppConstants.WakeLockTimeoutMs);
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "Screen-event WakeLock acquire failed");
+            }
+        }
+    }
+
+    private void ReleaseScreenWakeLockIfIdle(ILogger log)
+    {
+        lock (_screenWakeLockLock)
+        {
+            if (_screenEvents.Reader.Count > 0)
+                return;
+
+            ReleaseWakeLock(_screenEventWakeLock, log);
+        }
+    }
+
+    private void ForceReleaseScreenWakeLock(ILogger log)
+    {
+        lock (_screenWakeLockLock)
+        {
+            ReleaseWakeLock(_screenEventWakeLock, log);
+            _screenEventWakeLock = null;
+        }
+    }
+
+    private PowerManager.WakeLock? AcquireOneShotWakeLock(string tag, ILogger log)
     {
         try
         {
             var powerManager = (PowerManager?)GetSystemService(PowerService);
             var wakeLock = powerManager?.NewWakeLock(
                 WakeLockFlags.Partial,
-                $"ScreenPainter:ScreenEvent:{Guid.NewGuid()}");
+                $"ScreenPainter:{tag}:{Guid.NewGuid()}");
+            wakeLock?.SetReferenceCounted(false);
             wakeLock?.Acquire(AppConstants.WakeLockTimeoutMs);
-            log.LogDebug("Screen-event WakeLock acquired");
             return wakeLock;
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "Screen-event WakeLock acquire failed");
+            log.LogWarning(ex, "WakeLock ({Tag}) acquire failed", tag);
             return null;
         }
     }
@@ -835,97 +1195,249 @@ public class WallpaperForegroundService : Service
             if (wakeLock != null && wakeLock.IsHeld)
             {
                 wakeLock.Release();
-                log.LogDebug("Screen-event WakeLock released");
             }
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "Screen-event WakeLock release failed");
+            log.LogWarning(ex, "WakeLock release failed");
         }
     }
 
-    private static async Task ProcessScreenEventAsync(bool isScreenOff, ILogger log)
+    private async Task ProcessScreenEventAsync(ScreenEventKind kind, ILogger log)
     {
         var rotationService = ServiceAccessor.GetService<IWallpaperRotationService>();
         var scheduler = ServiceAccessor.GetService<ICollectionScheduler>();
 
         if (rotationService == null || scheduler == null)
         {
-            log.LogWarning("Screen event skipped — services not available");
+            log.LogWarning("Screen event {Event} skipped — services not available", kind);
+            return;
+        }
+
+        if (!IsUserUnlocked())
+        {
+            log.LogDebug("Screen event {Event} skipped — user storage still locked", kind);
             return;
         }
 
         var collections = await scheduler.GetAllCollectionsAsync();
 
-        if (isScreenOff)
+        switch (kind)
         {
-            await ApplyScreenAwakeWallpapersAsync(collections, rotationService, log);
-            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Hide);
-        }
-        else
-        {
-            await ApplyScreenAwakeFailSafeAsync(collections, rotationService, log);
-            await ApplyDeferredTimerRotationsAsync(collections, rotationService, log);
-            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, OnVisibleMode.Reveal);
+            case ScreenEventKind.ScreenOff:
+            {
+                _screenAwakeTracker.BeginSleepCycle();
+                await ApplyScreenAwakeWallpapersAsync(collections, rotationService, log);
+
+                var transition = _visibilityTracker.OnScreenOff();
+                await ApplyVisibilityTransitionAsync(collections, rotationService, log, transition);
+                break;
+            }
+
+            case ScreenEventKind.ScreenOn:
+            {
+                bool locked = IsKeyguardLocked();
+                var transition = _visibilityTracker.OnScreenOn(locked);
+                await ApplyVisibilityTransitionAsync(collections, rotationService, log, transition);
+                SignalLoopWakeup();
+                break;
+            }
+
+            case ScreenEventKind.UserPresent:
+            {
+                await ApplyScreenAwakeFailSafeAsync(collections, rotationService, log);
+                _screenAwakeTracker.CompleteUnlockCycle();
+
+                await ApplyDeferredTimerRotationsAsync(collections, rotationService, log);
+
+                bool? isLauncherNow = ResolveIsLauncherOnUnlock(log);
+                var transition = _visibilityTracker.OnUserPresent(isLauncherNow);
+                await ApplyVisibilityTransitionAsync(collections, rotationService, log, transition);
+
+                SignalLoopWakeup();
+                break;
+            }
         }
     }
 
-    private static async Task ApplyScreenAwakeWallpapersAsync(
+    private bool? ResolveIsLauncherOnUnlock(ILogger log)
+    {
+        if (!HasUsageStatsPermission())
+            return true; // Graceful fallback when Usage Access wasn't granted.
+
+        var launchers = GetLauncherPackages();
+        if (launchers.Count == 0)
+            return true;
+
+        var pkg = SampleForegroundPackage(log);
+        if (string.IsNullOrEmpty(pkg))
+            return null;
+
+        return launchers.Contains(pkg);
+    }
+
+    private static async Task ApplyVisibilityTransitionAsync(
+        List<WallpaperCollection> collections,
+        IWallpaperRotationService rotationService,
+        ILogger log,
+        VisibilityTransition transition)
+    {
+        if (transition.LockAction != OnVisibleMode.None)
+            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, transition.LockAction, TargetScreen.Lock);
+
+        if (transition.HomeAction != OnVisibleMode.None)
+            await ApplyOnVisibleWallpapersAsync(collections, rotationService, log, transition.HomeAction, TargetScreen.Home);
+    }
+
+    private async Task ApplyScreenAwakeWallpapersAsync(
         List<WallpaperCollection> collections,
         IWallpaperRotationService rotationService,
         ILogger log)
     {
-        var activeAwake = collections.Where(c => c.IsEnabled && c.IsScreenAwakeEnabled).ToList();
-        if (!activeAwake.Any())
+        var localNow = DateTime.Now;
+        var eligible = collections
+            .Where(c => c.IsEnabled &&
+                        c.IsScreenAwakeEnabled &&
+                        SchedulePolicy.IsWithinSchedule(c, localNow))
+            .ToList();
+
+        var assignments = TargetResolutionPolicy.Resolve(eligible, TargetScreen.Both);
+        if (assignments.Count == 0)
         {
-            log.LogDebug("ScreenOff: no active ScreenAwake collections");
+            log.LogDebug("ScreenOff: no active scheduled ScreenAwake collections");
             return;
         }
 
-        await RotateMatchingAsync(
-            activeAwake,
-            rotationService,
-            log,
-            _ => true,
-            MinimumRotationCooldownSeconds,
-            () => DateTime.Now,
-            collection => log.LogInformation("ScreenAwake trigger: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target),
-            collection => log.LogInformation("ScreenAwake skipped (rotation claimed by another trigger) — collection: {Name}", collection.Name));
+        foreach (var assignment in assignments)
+        {
+            if (!TryClaimTarget(assignment.Collection.Id, assignment.EffectiveTarget, MinimumRotationCooldownSeconds, DateTime.UtcNow))
+            {
+                log.LogInformation("ScreenAwake skipped (cooldown) — collection: {Name}, target: {Target}",
+                    assignment.Collection.Name, assignment.EffectiveTarget);
+                continue;
+            }
+
+            log.LogInformation("ScreenAwake trigger: applying wallpaper — collection: {Name}, target: {Target}",
+                assignment.Collection.Name, assignment.EffectiveTarget);
+
+            if (await RotateAndCommitAsync(rotationService, assignment.Collection, assignment.EffectiveTarget, log))
+            {
+                RecordScreenOffSuccess(assignment.Collection.Id, assignment.EffectiveTarget);
+            }
+        }
     }
 
-    private static async Task ApplyScreenAwakeFailSafeAsync(
+    private void RecordScreenOffSuccess(string collectionId, TargetScreen target)
+    {
+        if (target == TargetScreen.Both)
+        {
+            _screenAwakeTracker.RecordScreenOffRotation(RotationGateKeys.ForSurface(collectionId, TargetScreen.Home));
+            _screenAwakeTracker.RecordScreenOffRotation(RotationGateKeys.ForSurface(collectionId, TargetScreen.Lock));
+            return;
+        }
+
+        _screenAwakeTracker.RecordScreenOffRotation(RotationGateKeys.ForSurface(collectionId, target));
+    }
+
+    private async Task ApplyScreenAwakeFailSafeAsync(
         List<WallpaperCollection> collections,
         IWallpaperRotationService rotationService,
         ILogger log)
     {
-        var activeAwake = collections.Where(c => c.IsEnabled && c.IsScreenAwakeEnabled).ToList();
+        var localNow = DateTime.Now;
+        var eligible = collections
+            .Where(c => c.IsEnabled &&
+                        c.IsScreenAwakeEnabled &&
+                        SchedulePolicy.IsWithinSchedule(c, localNow))
+            .ToList();
 
-        // Fail-safe: rotates on unlock only if nothing rotated within the recent-rotation threshold.
-        await RotateMatchingAsync(
-            activeAwake,
-            rotationService,
-            log,
-            _ => true,
-            AppConstants.RecentRotationThresholdSeconds,
-            () => DateTime.Now,
-            collection => log.LogInformation("ScreenAwake fail-safe: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target),
-            collection => log.LogDebug("ScreenAwake fail-safe: skipped (rotated recently) — collection: {Name}", collection.Name));
+        var assignments = TargetResolutionPolicy.Resolve(eligible, TargetScreen.Both);
+        foreach (var assignment in assignments)
+        {
+            var neededTarget = ResolveFailSafeTarget(assignment.Collection.Id, assignment.EffectiveTarget);
+            if (!neededTarget.HasValue)
+            {
+                log.LogDebug("ScreenAwake fail-safe skipped (already rotated on ScreenOff) — collection: {Name}",
+                    assignment.Collection.Name);
+                continue;
+            }
+
+            if (!TryClaimTarget(assignment.Collection.Id, neededTarget.Value, MinimumRotationCooldownSeconds, DateTime.UtcNow))
+                continue;
+
+            log.LogInformation("ScreenAwake fail-safe: applying wallpaper — collection: {Name}, target: {Target}",
+                assignment.Collection.Name, neededTarget.Value);
+            await RotateAndCommitAsync(rotationService, assignment.Collection, neededTarget.Value, log);
+        }
     }
 
-    private static async Task ApplyDeferredTimerRotationsAsync(
+    private TargetScreen? ResolveFailSafeTarget(string collectionId, TargetScreen effectiveTarget)
+    {
+        if (effectiveTarget == TargetScreen.Both)
+        {
+            bool homeNeeded = _screenAwakeTracker.NeedsUnlockFailSafe(RotationGateKeys.ForSurface(collectionId, TargetScreen.Home));
+            bool lockNeeded = _screenAwakeTracker.NeedsUnlockFailSafe(RotationGateKeys.ForSurface(collectionId, TargetScreen.Lock));
+            if (homeNeeded && lockNeeded) return TargetScreen.Both;
+            if (homeNeeded) return TargetScreen.Home;
+            if (lockNeeded) return TargetScreen.Lock;
+            return null;
+        }
+
+        return _screenAwakeTracker.NeedsUnlockFailSafe(RotationGateKeys.ForSurface(collectionId, effectiveTarget))
+            ? effectiveTarget
+            : null;
+    }
+
+    private async Task ApplyDeferredTimerRotationsAsync(
         List<WallpaperCollection> collections,
         IWallpaperRotationService rotationService,
         ILogger log)
     {
-        var activeTimer = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
-        await RotateMatchingAsync(
-            activeTimer,
-            rotationService,
-            log,
-            collection => Gate.ShouldRotateTimerCollection(collection, DateTime.Now),
-            MinimumRotationCooldownSeconds,
-            () => DateTime.Now,
-            collection => log.LogInformation("Timer trigger on unlock: applying wallpaper — collection: {Name}, target: {Target}", collection.Name, collection.Target));
+        var nowUtc = DateTime.UtcNow;
+        var localNow = DateTime.Now;
+        var enabledTimers = collections.Where(c => c.IsEnabled && c.IsTimerEnabled).ToList();
+        var eligible = enabledTimers
+            .Where(c => SchedulePolicy.IsWithinSchedule(c, localNow))
+            .ToList();
+
+        var assignments = TargetResolutionPolicy.Resolve(eligible, TargetScreen.Both);
+        bool anyRotated = false;
+
+        foreach (var assignment in assignments)
+        {
+            var c = assignment.Collection;
+            TargetScreen? dueTarget = assignment.EffectiveTarget switch
+            {
+                TargetScreen.Home => Gate.ShouldRotateTimerSurface(c, TargetScreen.Home, nowUtc) ? TargetScreen.Home : null,
+                TargetScreen.Lock => Gate.ShouldRotateTimerSurface(c, TargetScreen.Lock, nowUtc) ? TargetScreen.Lock : null,
+                TargetScreen.Both => ResolveDueBothTarget(c, nowUtc),
+                _ => null
+            };
+
+            if (!dueTarget.HasValue)
+                continue;
+
+            if (!TryClaimTarget(c.Id, dueTarget.Value, MinimumRotationCooldownSeconds, DateTime.UtcNow))
+                continue;
+
+            log.LogInformation("Timer trigger on unlock: applying wallpaper — collection: {Name}, target: {Target}",
+                c.Name, dueTarget.Value);
+            if (await RotateAndCommitAsync(rotationService, c, dueTarget.Value, log))
+                anyRotated = true;
+        }
+
+        if (anyRotated || enabledTimers.Count > 0)
+            ScheduleNextTimerAlarm(enabledTimers, DateTime.UtcNow, DateTime.Now);
+    }
+
+    private static TargetScreen? ResolveDueBothTarget(WallpaperCollection collection, DateTime nowUtc)
+    {
+        bool homeDue = Gate.ShouldRotateTimerSurface(collection, TargetScreen.Home, nowUtc);
+        bool lockDue = Gate.ShouldRotateTimerSurface(collection, TargetScreen.Lock, nowUtc);
+        if (homeDue && lockDue) return TargetScreen.Both;
+        if (homeDue) return TargetScreen.Home;
+        if (lockDue) return TargetScreen.Lock;
+        return null;
     }
 
     private void RegisterAwakeReceiver()
@@ -935,6 +1447,7 @@ public class WallpaperForegroundService : Service
             _awakeReceiver = new ScreenAwakeReceiver();
             var filter = new IntentFilter();
             filter.AddAction(Intent.ActionScreenOff);
+            filter.AddAction(Intent.ActionScreenOn);
             filter.AddAction(Intent.ActionUserPresent);
             RegisterReceiverCompat(_awakeReceiver, filter);
         }
@@ -954,7 +1467,7 @@ public class WallpaperForegroundService : Service
             }
             catch (Exception ex)
             {
-                AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "Failed to register HomeKeyReceiver — ACTION_CLOSE_SYSTEM_DIALOGS restricted on this device/API level. OnVisible will only fire on unlock.");
+                AndroidLog.For<WallpaperForegroundService>().LogWarning(ex, "Failed to register HomeKeyReceiver — ACTION_CLOSE_SYSTEM_DIALOGS restricted on this device/API level. OnVisible relies on UsageEvents polling.");
                 _homeKeyReceiver = null;
             }
         }
@@ -984,7 +1497,7 @@ public class WallpaperForegroundService : Service
 
         var builder = new NotificationCompat.Builder(this, ChannelId);
         builder.SetContentTitle("Screen Painter Active");
-        builder.SetContentText("Automatic live wallpaper rotator running in background");
+        builder.SetContentText("Automatic wallpaper rotator running in background");
         builder.SetSmallIcon(Resource.Mipmap.appicon);
         builder.SetOngoing(true);
         if (pendingIntent != null)
@@ -1003,7 +1516,7 @@ public class WallpaperForegroundService : Service
         {
             var channel = new NotificationChannel(ChannelId, "Screen Painter Background Engine", NotificationImportance.Low)
             {
-                Description = "Keeps Screen Painter live wallpaper rotator active 24/7 in background"
+                Description = "Keeps Screen Painter wallpaper rotator active 24/7 in background"
             };
 
             var manager = (NotificationManager?)GetSystemService(NotificationService);
@@ -1014,34 +1527,28 @@ public class WallpaperForegroundService : Service
     public override void OnDestroy()
     {
         AndroidLog.For<WallpaperForegroundService>().LogInformation("Foreground service stopping");
-        _timerCts?.Cancel();
-        _timerCts?.Dispose();
-        _timerCts = null;
+        lock (_timerCtsLock)
+        {
+            _timerCts?.Cancel();
+            _timerCts?.Dispose();
+            _timerCts = null;
+        }
+
+        SignalLoopWakeup();
 
         // Lets the screen-event reader exit instead of awaiting forever.
         _screenEvents.Writer.TryComplete();
+        ForceReleaseScreenWakeLock(AndroidLog.For<WallpaperForegroundService>());
 
         if (_awakeReceiver != null)
         {
-            try
-            {
-                UnregisterReceiver(_awakeReceiver);
-            }
-            catch
-            {
-            }
+            try { UnregisterReceiver(_awakeReceiver); } catch { }
             _awakeReceiver = null;
         }
 
         if (_homeKeyReceiver != null)
         {
-            try
-            {
-                UnregisterReceiver(_homeKeyReceiver);
-            }
-            catch
-            {
-            }
+            try { UnregisterReceiver(_homeKeyReceiver); } catch { }
             _homeKeyReceiver = null;
         }
 

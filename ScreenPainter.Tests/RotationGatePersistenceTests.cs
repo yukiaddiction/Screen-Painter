@@ -76,4 +76,59 @@ public class RotationGatePersistenceTests
         Assert.Empty(store.Values);
         Assert.Equal(0, gate.Count);
     }
+
+    [Fact]
+    public void ReleaseClaim_AfterPreviousCommit_PreservesCommittedTimestamp()
+    {
+        var store = new FakeStore();
+        var gate = new RotationGate(store);
+        var committedAt = Now;
+        var failedAttemptAt = Now.AddMinutes(20);
+
+        Assert.True(gate.TryBeginRotation("c1", 2, committedAt));
+        gate.CommitRotation("c1", committedAt);
+
+        Assert.True(gate.TryBeginRotation("c1", 2, failedAttemptAt));
+        gate.ReleaseClaim("c1");
+
+        // Prior committed timestamp remains intact on disk and in memory, while the failed claim is cleared.
+        Assert.Equal(committedAt, store.Get("c1"));
+        Assert.Equal(committedAt, gate.GetLastCommittedUtc("c1"));
+        Assert.True(gate.TryBeginRotation("c1", 2, failedAttemptAt.AddSeconds(1)));
+    }
+
+    [Fact]
+    public void SurfaceKeys_AreIndependentAndPrunedWithParentCollection()
+    {
+        var store = new FakeStore();
+        var gate = new RotationGate(store);
+        var homeKey = RotationGateKeys.ForSurface("c1", Screen_Painter.Models.TargetScreen.Home);
+        var lockKey = RotationGateKeys.ForSurface("c1", Screen_Painter.Models.TargetScreen.Lock);
+
+        Assert.True(gate.TryBeginRotation(lockKey, 60, Now));
+        gate.CommitRotation(lockKey, Now);
+
+        // Rotating Lock must not block Home cooldown on the same collection.
+        Assert.True(gate.TryBeginRotation(homeKey, 60, Now.AddSeconds(1)));
+        gate.CommitRotation(homeKey, Now.AddSeconds(1));
+
+        gate.PruneToValidIds(new[] { "c1" });
+        Assert.Equal(2, gate.Count);
+
+        gate.PruneToValidIds(Array.Empty<string>());
+        Assert.Equal(0, gate.Count);
+        Assert.Empty(store.Values);
+    }
+
+    [Fact]
+    public void SurfaceKey_FallsBackToLegacyPersistedCollectionTimestamp()
+    {
+        var store = new FakeStore();
+        store.Set("c1", Now);
+        var gate = new RotationGate(store);
+        var collection = new Screen_Painter.Models.WallpaperCollection { Id = "c1", TimerIntervalMinutes = 15 };
+
+        Assert.False(gate.ShouldRotateTimerSurface(collection, Screen_Painter.Models.TargetScreen.Home, Now.AddMinutes(5)));
+        Assert.True(gate.ShouldRotateTimerSurface(collection, Screen_Painter.Models.TargetScreen.Home, Now.AddMinutes(15)));
+    }
 }

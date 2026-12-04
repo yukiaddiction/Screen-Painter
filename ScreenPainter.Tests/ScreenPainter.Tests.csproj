@@ -30,8 +30,12 @@
     <Compile Include="..\Screen Painter\Models\*.cs" />
     <Compile Include="..\Screen Painter\Services\Security\CloudAccountResolver.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\IRotationStore.cs" />
+    <Compile Include="..\Screen Painter\Services\Scheduling\RotationGateKeys.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\RotationGate.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\SchedulePolicy.cs" />
+    <Compile Include="..\Screen Painter\Services\Scheduling\TargetResolutionPolicy.cs" />
+    <Compile Include="..\Screen Painter\Services\Scheduling\ScreenAwakeCycleTracker.cs" />
+    <Compile Include="..\Screen Painter\Services\Scheduling\VisibilityTriggerTracker.cs" />
     <Compile Include="..\Screen Painter\Services\Scheduling\RepeatGuard.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\ImageKey.cs" />
     <Compile Include="..\Screen Painter\Services\Imaging\ImageIdentity.cs" />

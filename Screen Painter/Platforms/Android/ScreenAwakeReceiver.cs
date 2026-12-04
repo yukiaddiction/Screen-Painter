@@ -1,15 +1,19 @@
 #if ANDROID
-using System;
 using Android.Content;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using Screen_Painter.Services;
 
 namespace Screen_Painter.Platforms.Android;
 
+public enum ScreenEventKind
+{
+    ScreenOff,
+    ScreenOn,
+    UserPresent
+}
+
 /// <summary>
-/// Forwards screen-off / user-present events to the foreground service so the possibly slow wallpaper
-/// work runs outside a receiver's ~10s limit and can't cause an ANR.
+/// Forwards screen-off / screen-on / user-present events to the foreground service so the possibly
+/// slow wallpaper work runs outside a receiver's ~10s limit and can't cause an ANR.
 /// </summary>
 public class ScreenAwakeReceiver : BroadcastReceiver
 {
@@ -17,18 +21,23 @@ public class ScreenAwakeReceiver : BroadcastReceiver
     {
         if (intent == null || context == null) return;
 
-        bool isScreenOff = intent.Action == Intent.ActionScreenOff;
-        bool isUserPresent = intent.Action == Intent.ActionUserPresent;
-
-        if (!isScreenOff && !isUserPresent) return;
+        ScreenEventKind kind;
+        if (intent.Action == Intent.ActionScreenOff)
+            kind = ScreenEventKind.ScreenOff;
+        else if (intent.Action == Intent.ActionScreenOn)
+            kind = ScreenEventKind.ScreenOn;
+        else if (intent.Action == Intent.ActionUserPresent)
+            kind = ScreenEventKind.UserPresent;
+        else
+            return;
 
         var log = AndroidLog.For<ScreenAwakeReceiver>();
-        // Fires on every screen off/on, so Debug keeps the log file readable.
-        log.LogDebug("Screen event: {Event}", isScreenOff ? "ScreenOff" : "UserPresent");
+        // Fires on every screen transition, so Debug keeps the log file readable.
+        log.LogDebug("Screen event: {Event}", kind);
 
-        if (!WallpaperForegroundService.NotifyScreenEvent(isScreenOff))
+        if (!WallpaperForegroundService.NotifyScreenEvent(kind))
         {
-            log.LogWarning("Screen event dropped — foreground service not running");
+            log.LogWarning("Screen event {Event} dropped — foreground service not running", kind);
         }
     }
 }

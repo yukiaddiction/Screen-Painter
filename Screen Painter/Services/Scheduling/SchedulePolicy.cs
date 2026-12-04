@@ -1,11 +1,25 @@
 using System;
 using System.Collections.Generic;
+using Screen_Painter.Models;
 
 namespace Screen_Painter.Services.Scheduling;
 
 /// <summary>Scheduling rules kept free of MAUI/Android so they can be unit-tested.</summary>
 public static class SchedulePolicy
 {
+    public static bool IsWithinSchedule(WallpaperCollection collection, DateTime localNow)
+    {
+        if (collection == null)
+            return false;
+
+        return IsWithinSchedule(
+            collection.IsScheduleEnabled,
+            collection.ScheduleDays,
+            collection.ScheduleStartTime,
+            collection.ScheduleEndTime,
+            localNow);
+    }
+
     /// <summary>Inclusive [start, end]; when start > end the window wraps past midnight (e.g. 22:00-06:00).</summary>
     public static bool IsTimeWithinSchedule(TimeSpan current, TimeSpan start, TimeSpan end)
     {
@@ -53,5 +67,47 @@ public static class SchedulePolicy
 
         int interval = intervalMinutes < 1 ? 1 : intervalMinutes;
         return now - last.Value >= TimeSpan.FromMinutes(interval);
+    }
+
+    /// <summary>
+    /// Computes the next UTC instant at which a timer collection is due and inside its schedule window.
+    /// Returns null when the collection is disabled or has no active timer.
+    /// </summary>
+    public static DateTime? ComputeNextTimerDueUtc(
+        WallpaperCollection collection,
+        DateTime? lastRotatedUtc,
+        DateTime nowUtc,
+        DateTime localNow)
+    {
+        if (collection == null || !collection.IsEnabled || !collection.IsTimerEnabled)
+            return null;
+
+        int intervalMinutes = collection.TimerIntervalMinutes < 1 ? 1 : collection.TimerIntervalMinutes;
+        var candidateUtc = lastRotatedUtc.HasValue
+            ? lastRotatedUtc.Value.AddMinutes(intervalMinutes)
+            : nowUtc;
+
+        if (candidateUtc < nowUtc)
+            candidateUtc = nowUtc;
+
+        if (!collection.IsScheduleEnabled)
+            return candidateUtc;
+
+        var candidateLocal = localNow + (candidateUtc - nowUtc);
+        if (IsWithinSchedule(collection, candidateLocal))
+            return candidateUtc;
+
+        var baseDate = candidateLocal.Date;
+        for (int offsetDays = 0; offsetDays <= 8; offsetDays++)
+        {
+            var startLocal = baseDate.AddDays(offsetDays) + collection.ScheduleStartTime;
+            if (startLocal <= candidateLocal)
+                continue;
+
+            if (IsWithinSchedule(collection, startLocal))
+                return nowUtc + (startLocal - localNow);
+        }
+
+        return null;
     }
 }

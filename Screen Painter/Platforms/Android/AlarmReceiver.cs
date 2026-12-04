@@ -19,6 +19,11 @@ namespace Screen_Painter.Platforms.Android;
 [BroadcastReceiver(Enabled = true, Exported = false)]
 public class AlarmReceiver : BroadcastReceiver
 {
+    public const string ActionTimerTick = "com.yukiaddiction.screenpainter.ACTION_TIMER_TICK";
+
+    private const int WatchdogRequestCode = 0;
+    private const int TimerWakeupRequestCode = 1;
+
     private const long DefaultAlarmIntervalMs = 15 * 60 * 1000;
     private const long RetryAlarmIntervalMs = 5 * 60 * 1000;
     private const long MaxRetryAlarmIntervalMs = 60 * 60 * 1000;
@@ -37,6 +42,14 @@ public class AlarmReceiver : BroadcastReceiver
     {
         if (context == null) return;
 
+        bool isTimerTick = string.Equals(intent?.Action, ActionTimerTick, StringComparison.Ordinal);
+
+        if (isTimerTick && WallpaperForegroundService.NotifyTimerAlarmTick())
+        {
+            // Live service acquired its own partial WakeLock and queued an immediate timer evaluation.
+            return;
+        }
+
         var pendingResult = GoAsync();
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
@@ -49,9 +62,13 @@ public class AlarmReceiver : BroadcastReceiver
                 if (TryStartForegroundService(context))
                 {
                     ResetFailureCount();
-                    Schedule(context, DefaultAlarmIntervalMs);
+                    if (!isTimerTick)
+                        Schedule(context, DefaultAlarmIntervalMs);
                     return;
                 }
+
+                if (isTimerTick)
+                    return;
 
                 int failures = RecordStartFailure();
                 if (failures >= MaxConsecutiveStartFailures)
@@ -228,11 +245,47 @@ public class AlarmReceiver : BroadcastReceiver
 
     public static void Schedule(Context context, long intervalMs)
     {
+        ScheduleAlarmInternal(context, BuildAlarmIntent(context, WatchdogRequestCode, action: null), intervalMs, "watchdog");
+    }
+
+    /// <summary>
+    /// Arms a Doze-tolerant alarm for the earliest due timer collection so timers stay accurate even
+    /// while the device CPU sleeps and Task.Delay pauses.
+    /// </summary>
+    public static void ScheduleTimerWakeup(Context context, DateTime nextDueUtc)
+    {
+        long delayMs = Math.Max(1000L, (long)Math.Ceiling((nextDueUtc - DateTime.UtcNow).TotalMilliseconds));
+        ScheduleAlarmInternal(context, BuildAlarmIntent(context, TimerWakeupRequestCode, ActionTimerTick), delayMs, "timer wakeup");
+    }
+
+    public static void CancelTimerWakeup(Context context)
+    {
         var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
         if (alarmManager == null) return;
 
-        var pending = BuildAlarmIntent(context);
-        if (pending == null) return;
+        var pending = BuildAlarmIntent(context, TimerWakeupRequestCode, ActionTimerTick);
+        if (pending != null)
+            alarmManager.Cancel(pending);
+    }
+
+    public static void Cancel(Context context)
+    {
+        var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
+        if (alarmManager == null) return;
+
+        var pending = BuildAlarmIntent(context, WatchdogRequestCode, action: null);
+        if (pending != null)
+        {
+            alarmManager.Cancel(pending);
+        }
+
+        CancelTimerWakeup(context);
+    }
+
+    private static void ScheduleAlarmInternal(Context context, PendingIntent? pending, long intervalMs, string label)
+    {
+        var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
+        if (alarmManager == null || pending == null) return;
 
         long triggerTime = SystemClock.ElapsedRealtime() + intervalMs;
 
@@ -242,13 +295,12 @@ public class AlarmReceiver : BroadcastReceiver
 
             if (canExact && OperatingSystem.IsAndroidVersionAtLeast(23))
             {
-                // Exact + allow-while-idle is what grants the temporary exemption to start a
-                // foreground service from the background on Android 12+.
+                // Exact + allow-while-idle wakes the CPU accurately and grants the temporary FGS
+                // start exemption on Android 12+.
                 alarmManager.SetExactAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerTime, pending);
             }
             else
             {
-                // Exact alarms denied: an inexact Doze-tolerant alarm is the best effort left.
                 if (OperatingSystem.IsAndroidVersionAtLeast(23))
                     alarmManager.SetAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerTime, pending);
                 else
@@ -257,26 +309,16 @@ public class AlarmReceiver : BroadcastReceiver
         }
         catch (Exception ex)
         {
-            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "AlarmReceiver failed to schedule watchdog alarm");
-        }
-    }
-
-    public static void Cancel(Context context)
-    {
-        var alarmManager = (AlarmManager?)context.GetSystemService(Context.AlarmService);
-        if (alarmManager == null) return;
-
-        var pending = BuildAlarmIntent(context);
-        if (pending != null)
-        {
-            alarmManager.Cancel(pending);
+            AndroidLog.For<AlarmReceiver>().LogWarning(ex, "AlarmReceiver failed to schedule {Label} alarm", label);
         }
     }
 
     /// <summary>Shared by Schedule and Cancel: any mismatch in request code, intent or flags would make Cancel miss the armed alarm.</summary>
-    private static PendingIntent? BuildAlarmIntent(Context context)
+    private static PendingIntent? BuildAlarmIntent(Context context, int requestCode, string? action)
     {
         var intent = new Intent(context, typeof(AlarmReceiver));
+        if (!string.IsNullOrEmpty(action))
+            intent.SetAction(action);
 
         var flags = PendingIntentFlags.UpdateCurrent;
         if (OperatingSystem.IsAndroidVersionAtLeast(23))
@@ -284,7 +326,7 @@ public class AlarmReceiver : BroadcastReceiver
             flags |= PendingIntentFlags.Immutable;
         }
 
-        return PendingIntent.GetBroadcast(context, 0, intent, flags);
+        return PendingIntent.GetBroadcast(context, requestCode, intent, flags);
     }
 }
 #endif
